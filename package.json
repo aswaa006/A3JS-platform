@@ -14,6 +14,7 @@
     "test:remediation": "node --experimental-strip-types --test tests/remediation.test.mjs",
     "test:phase1": "node --experimental-strip-types --test tests/phase1-external-deployment.test.mjs",
     "test:explore": "node --experimental-strip-types --test tests/explore.test.mjs",
+    "test:vercel": "node --experimental-strip-types --test tests/vercel-integration.test.mjs",
     "test:rls": "node --test tests/rls.test.mjs"
   },
   "dependencies": {

@@ -57,6 +57,7 @@ jobs:
           npm run test:remediation
           npm run test:phase1
           npm run test:explore
+          npm run test:vercel
 
       - name: Production build
         run: npm run build

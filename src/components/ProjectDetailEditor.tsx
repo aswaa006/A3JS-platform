@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, GitBranch, Github, RefreshCw, Trash2, Unplug } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { ProjectBuildPublishPanel } from "@/components/ProjectBuildPublishPanel";
+import { ProjectVercelIntegrationPanel } from "@/components/ProjectVercelIntegrationPanel";
 import type { ProjectBuildRecord, ProjectDeploymentRecord } from "@/lib/builds/types";
+import type { ProjectVercelLinkRecord } from "@/lib/vercel/sync-service";
 
 interface ProjectDetail {
   id: string;
@@ -44,6 +46,9 @@ export function ProjectDetailEditor({
   initialRepository,
   hasGitHubInstallation,
   isBuildWorkerConfigured,
+  isVercelConnected,
+  isVercelOAuthConfigured,
+  initialVercelLink,
   initialBuilds,
   initialDeployments,
 }: {
@@ -52,6 +57,9 @@ export function ProjectDetailEditor({
   initialRepository: ProjectRepoMapping | null;
   hasGitHubInstallation: boolean;
   isBuildWorkerConfigured: boolean;
+  isVercelConnected: boolean;
+  isVercelOAuthConfigured: boolean;
+  initialVercelLink: ProjectVercelLinkRecord | null;
   initialBuilds: ProjectBuildRecord[];
   initialDeployments: ProjectDeploymentRecord[];
 }) {
@@ -424,6 +432,19 @@ export function ProjectDetailEditor({
           </p>
         )}
 
+      </div>
+
+      <div className="mt-6">
+        <ProjectVercelIntegrationPanel
+          projectId={project.id}
+          projectSlug={project.slug}
+          isOwner={isOwner}
+          repoFullName={repoMapping?.full_name ?? null}
+          selectedBranch={repoMapping?.selected_branch ?? null}
+          isVercelConnected={isVercelConnected}
+          isVercelOAuthConfigured={isVercelOAuthConfigured}
+          initialLink={initialVercelLink}
+        />
       </div>
 
       <div className="mt-6">
