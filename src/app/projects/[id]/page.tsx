@@ -6,6 +6,7 @@ import { getWorkerConfig } from "@/lib/builds/worker-client";
 import type { ProjectBuildRecord, ProjectDeploymentRecord } from "@/lib/builds/types";
 import { getVercelOAuthConfig } from "@/lib/vercel/config";
 import type { ProjectVercelLinkRecord } from "@/lib/vercel/sync-service";
+import type { ProjectWorldHouseSummary, ProjectWorldRequestSummary } from "@/components/ProjectOpenWorldPanel";
 
 function isMissingOptionalTableError(err: { code?: string; message?: string } | null): boolean {
   if (!err) return false;
@@ -40,6 +41,8 @@ export default async function ProjectDetailPage({
     { data: m6Deployments, error: m6DepErr },
     { data: vercelConn, error: vercelConnErr },
     { data: vercelLink, error: vercelLinkErr },
+    { data: worldReqs, error: worldReqsErr },
+    { data: worldHouse, error: worldHouseErr },
   ] = await Promise.all([
     supabase
       .from("projects")
@@ -84,6 +87,16 @@ export default async function ProjectDetailPage({
       .select("*")
       .eq("project_id", id)
       .maybeSingle(),
+    supabase
+      .from("world_placement_requests")
+      .select("id, plot_id, status, scene_package_version, rejection_reason, world_plots(plot_code, label, zone, status)")
+      .eq("project_id", id)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("world_houses")
+      .select("id, plot_id, scene_package_version, status, published_at")
+      .eq("project_id", id)
+      .maybeSingle(),
   ]);
 
   if (!project) notFound();
@@ -99,6 +112,12 @@ export default async function ProjectDetailPage({
   }
   if (vercelLinkErr && !isMissingOptionalTableError(vercelLinkErr)) {
     throw new Error(vercelLinkErr.message);
+  }
+  if (worldReqsErr && !isMissingOptionalTableError(worldReqsErr)) {
+    throw new Error(worldReqsErr.message);
+  }
+  if (worldHouseErr && !isMissingOptionalTableError(worldHouseErr)) {
+    throw new Error(worldHouseErr.message);
   }
 
   const mappedLegacyDeployments: ProjectDeploymentRecord[] = (legacyDeployments ?? []).map((d) => ({
@@ -143,6 +162,8 @@ export default async function ProjectDetailPage({
         isVercelConnected={isVercelConnected}
         isVercelOAuthConfigured={isVercelOAuthConfigured}
         initialVercelLink={(vercelLink as ProjectVercelLinkRecord | null) ?? null}
+        initialWorldRequests={(worldReqs as unknown as ProjectWorldRequestSummary[]) ?? []}
+        initialWorldHouse={(worldHouse as ProjectWorldHouseSummary | null) ?? null}
         initialBuilds={(buildsData as ProjectBuildRecord[]) ?? []}
         initialDeployments={combinedDeployments}
       />

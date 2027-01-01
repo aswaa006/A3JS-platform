@@ -22,6 +22,8 @@ const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/projects", label: "My Projects", icon: FolderKanban },
   { href: "/explore", label: "A3JS Explore", icon: Compass },
+  { href: "/world", label: "Open World", icon: Box },
+  { href: "/admin/world", label: "World Admin", icon: Rocket },
   { href: "/components", label: "Components", icon: Package },
   { href: "/github", label: "GitHub Connections", icon: Github },
   { href: "/settings#contributions", label: "Contributions", icon: GitPullRequest, soon: true },
