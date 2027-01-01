@@ -7,6 +7,11 @@ import { ArrowLeft, GitBranch, Github, RefreshCw, Trash2, Unplug } from "lucide-
 import { createClient } from "@/lib/supabase/client";
 import { ProjectBuildPublishPanel } from "@/components/ProjectBuildPublishPanel";
 import { ProjectVercelIntegrationPanel } from "@/components/ProjectVercelIntegrationPanel";
+import {
+  ProjectOpenWorldPanel,
+  type ProjectWorldHouseSummary,
+  type ProjectWorldRequestSummary,
+} from "@/components/ProjectOpenWorldPanel";
 import type { ProjectBuildRecord, ProjectDeploymentRecord } from "@/lib/builds/types";
 import type { ProjectVercelLinkRecord } from "@/lib/vercel/sync-service";
 
@@ -49,6 +54,8 @@ export function ProjectDetailEditor({
   isVercelConnected,
   isVercelOAuthConfigured,
   initialVercelLink,
+  initialWorldRequests,
+  initialWorldHouse,
   initialBuilds,
   initialDeployments,
 }: {
@@ -60,6 +67,8 @@ export function ProjectDetailEditor({
   isVercelConnected: boolean;
   isVercelOAuthConfigured: boolean;
   initialVercelLink: ProjectVercelLinkRecord | null;
+  initialWorldRequests: ProjectWorldRequestSummary[];
+  initialWorldHouse: ProjectWorldHouseSummary | null;
   initialBuilds: ProjectBuildRecord[];
   initialDeployments: ProjectDeploymentRecord[];
 }) {
@@ -444,6 +453,15 @@ export function ProjectDetailEditor({
           isVercelConnected={isVercelConnected}
           isVercelOAuthConfigured={isVercelOAuthConfigured}
           initialLink={initialVercelLink}
+        />
+      </div>
+
+      <div className="mt-6">
+        <ProjectOpenWorldPanel
+          projectId={project.id}
+          isOwner={isOwner}
+          initialRequests={initialWorldRequests}
+          initialHouse={initialWorldHouse}
         />
       </div>
 

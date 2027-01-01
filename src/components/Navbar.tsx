@@ -26,6 +26,9 @@ export function Navbar({ isAuthenticated = false }: NavbarProps) {
           <Link href="/explore" className="hover:text-white transition-colors">
             A3JS Explore
           </Link>
+          <Link href="/world" className="hover:text-emerald-400 transition-colors font-medium text-emerald-300">
+            Open World
+          </Link>
           <Link href="/docs" className="hover:text-white transition-colors">
             Docs
           </Link>

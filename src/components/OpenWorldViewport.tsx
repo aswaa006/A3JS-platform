@@ -1,0 +1,625 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { Compass, ExternalLink, Home, MapPin, Send, Sparkles } from "lucide-react";
+import type { WorldConfigRecord, WorldHouseRecord, WorldPlotRecord } from "@/lib/world/registry";
+import { buildWorldHouseFromPackage } from "@/lib/world/house-builder";
+import { buildDefaultHouseScenePackage, type ProceduralPreset } from "@/lib/world/scene-package";
+
+interface UserProjectOption {
+  id: string;
+  name: string;
+  slug: string;
+  visibility: string;
+  status: string;
+  deploymentUrl: string;
+}
+
+export function OpenWorldViewport({
+  config,
+  initialPlots,
+  initialHouses,
+  migrationReady,
+  isAuthenticated,
+  userProjects,
+}: {
+  config: WorldConfigRecord;
+  initialPlots: WorldPlotRecord[];
+  initialHouses: WorldHouseRecord[];
+  migrationReady: boolean;
+  isAuthenticated: boolean;
+  userProjects: UserProjectOption[];
+}) {
+  const router = useRouter();
+  const mountRef = useRef<HTMLDivElement | null>(null);
+
+  const [plots, setPlots] = useState<WorldPlotRecord[]>(initialPlots);
+  const houses = initialHouses;
+  const [cameraMode, setCameraMode] = useState<"follow" | "orbit">("follow");
+  const cameraModeRef = useRef<"follow" | "orbit">("follow");
+
+  const [nearbyPlot, setNearbyPlot] = useState<WorldPlotRecord | null>(null);
+  const [nearbyHouse, setNearbyHouse] = useState<WorldHouseRecord | null>(null);
+  const [selectedPlot, setSelectedPlot] = useState<WorldPlotRecord | null>(null);
+  const [selectedHouse, setSelectedHouse] = useState<WorldHouseRecord | null>(null);
+
+  // Placement request form state
+  const [selectedProjectId, setSelectedProjectId] = useState(userProjects[0]?.id ?? "");
+  const [preset, setPreset] = useState<ProceduralPreset>("erode-house-7-rooms");
+  const [pkgVersion, setPkgVersion] = useState("1.0.0");
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loadingScene, setLoadingScene] = useState(true);
+
+  const nearbyPlotRef = useRef<WorldPlotRecord | null>(null);
+  const nearbyHouseRef = useRef<WorldHouseRecord | null>(null);
+
+  const houseByPlotId = useMemo(() => {
+    const map = new Map<string, WorldHouseRecord>();
+    for (const h of houses) map.set(h.plot_id, h);
+    return map;
+  }, [houses]);
+
+  useEffect(() => {
+    cameraModeRef.current = cameraMode;
+  }, [cameraMode]);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    let disposed = false;
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.Fog(0x9bd5ec, 45, 135);
+
+    const camera = new THREE.PerspectiveCamera(
+      55,
+      container.clientWidth / container.clientHeight,
+      0.1,
+      220
+    );
+    camera.position.set(config.spawn_x, 5, config.spawn_z + 10);
+
+    const orbit = new OrbitControls(camera, renderer.domElement);
+    orbit.enableDamping = true;
+    orbit.maxPolarAngle = Math.PI * 0.47;
+    orbit.enabled = false;
+
+    // Lighting
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x3f6212, 0.85);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfffbeb, 1.8);
+    sun.position.set(42, 65, 36);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.near = 5;
+    sun.shadow.camera.far = 160;
+    sun.shadow.camera.left = -65;
+    sun.shadow.camera.right = 65;
+    sun.shadow.camera.top = 65;
+    sun.shadow.camera.bottom = -65;
+    scene.add(sun);
+
+    // Neighbourhood ground & roads
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(config.ground_width, config.ground_depth),
+      new THREE.MeshStandardMaterial({ color: 0x4d7c3f, roughness: 0.95 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88 });
+    const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 });
+
+    // Main East-West Avenue & North-South Boulevard
+    const ewRoad = new THREE.Mesh(new THREE.BoxGeometry(120, 0.05, 10), roadMat);
+    ewRoad.position.set(0, 0.025, 0);
+    ewRoad.receiveShadow = true;
+    scene.add(ewRoad);
+
+    const nsRoad = new THREE.Mesh(new THREE.BoxGeometry(10, 0.05, 110), roadMat);
+    nsRoad.position.set(0, 0.026, 0);
+    nsRoad.receiveShadow = true;
+    scene.add(nsRoad);
+
+    // Sidewalks
+    for (const zOff of [-6.2, 6.2]) {
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(120, 0.08, 2.2), sidewalkMat);
+      sw.position.set(0, 0.04, zOff);
+      sw.receiveShadow = true;
+      scene.add(sw);
+    }
+
+    // Stylised trees & streetlamps
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.8 });
+    for (const [tx, tz] of [
+      [-48, -7], [-25, -7], [25, -7], [48, -7],
+      [-48, 7], [-25, 7], [25, 7], [48, 7],
+    ]) {
+      const tree = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 8), trunkMat);
+      trunk.position.y = 1.1;
+      trunk.castShadow = true;
+      const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(1.4, 1), leafMat);
+      canopy.position.y = 2.8;
+      canopy.castShadow = true;
+      tree.add(trunk, canopy);
+      tree.position.set(tx, 0, tz);
+      scene.add(tree);
+    }
+
+    // Plot pads + houses
+    const plotStatusColor: Record<string, number> = {
+      available: 0x10b981,
+      pending_approval: 0xf59e0b,
+      approved: 0x06b6d4,
+      occupied: 0x3b82f6,
+      unavailable: 0x64748b,
+    };
+
+    const houseColliders: THREE.Box3[] = [];
+
+    for (const plot of plots) {
+      const pad = new THREE.Mesh(
+        new THREE.BoxGeometry(plot.width, 0.08, plot.depth),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 })
+      );
+      pad.position.set(plot.pos_x, 0.04, plot.pos_z);
+      pad.receiveShadow = true;
+      scene.add(pad);
+
+      const border = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(plot.width, 0.14, plot.depth)),
+        new THREE.LineBasicMaterial({ color: plotStatusColor[plot.status] ?? 0x10b981 })
+      );
+      border.position.set(plot.pos_x, 0.08, plot.pos_z);
+      scene.add(border);
+
+      const house = houseByPlotId.get(plot.id);
+      if (house) {
+        void buildWorldHouseFromPackage(house.scene_package).then((built) => {
+          if (disposed) return;
+          built.group.position.set(plot.pos_x, plot.pos_y, plot.pos_z);
+          built.group.rotation.y = plot.rotation_y;
+          scene.add(built.group);
+          built.group.updateMatrixWorld(true);
+          for (const c of built.colliders) {
+            houseColliders.push(c);
+          }
+        });
+      }
+    }
+
+    // Playable Avatar
+    const player = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.32, 0.85, 6, 12),
+      new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.5 })
+    );
+    body.position.y = 0.85;
+    body.castShadow = true;
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 16, 16),
+      new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.6 })
+    );
+    head.position.y = 1.65;
+    head.castShadow = true;
+    player.add(body, head);
+    player.position.set(config.spawn_x, 0, config.spawn_z);
+    scene.add(player);
+
+    const keys = new Set<string>();
+    let yaw = 0;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (["INPUT", "SELECT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) return;
+      keys.add(e.code);
+      if (e.code === "KeyV") {
+        setCameraMode((prev) => (prev === "follow" ? "orbit" : "follow"));
+      }
+      if (e.code === "KeyE") {
+        if (nearbyHouseRef.current) {
+          setSelectedHouse(nearbyHouseRef.current);
+          setSelectedPlot(null);
+        } else if (nearbyPlotRef.current) {
+          setSelectedPlot(nearbyPlotRef.current);
+          setSelectedHouse(null);
+        }
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => keys.delete(e.code);
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+
+    const onResize = () => {
+      if (!container) return;
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    };
+    window.addEventListener("resize", onResize);
+
+    const clock = new THREE.Clock();
+    let rafId = 0;
+    setLoadingScene(false);
+
+    const animate = () => {
+      rafId = requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      if (cameraModeRef.current === "orbit") {
+        orbit.enabled = true;
+        orbit.update();
+      } else {
+        orbit.enabled = false;
+        const turnSpeed = 2.2;
+        if (keys.has("KeyQ") || keys.has("ArrowLeft")) yaw += turnSpeed * dt;
+        if (keys.has("ArrowRight")) yaw -= turnSpeed * dt;
+
+        let forward = 0;
+        let strafe = 0;
+        if (keys.has("KeyW") || keys.has("ArrowUp")) forward += 1;
+        if (keys.has("KeyS") || keys.has("ArrowDown")) forward -= 1;
+        if (keys.has("KeyA")) strafe -= 1;
+        if (keys.has("KeyD")) strafe += 1;
+
+        const speed = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 12 : 7;
+        if (forward !== 0 || strafe !== 0) {
+          const dir = new THREE.Vector3(
+            -Math.sin(yaw) * forward + Math.cos(yaw) * strafe,
+            0,
+            -Math.cos(yaw) * forward - Math.sin(yaw) * strafe
+          ).normalize();
+
+          const nextPos = player.position.clone().addScaledVector(dir, speed * dt);
+          const halfW = config.ground_width / 2 - 2;
+          const halfD = config.ground_depth / 2 - 2;
+          nextPos.x = THREE.MathUtils.clamp(nextPos.x, -halfW, halfW);
+          nextPos.z = THREE.MathUtils.clamp(nextPos.z, -halfD, halfD);
+
+          const playerBox = new THREE.Box3().setFromCenterAndSize(
+            new THREE.Vector3(nextPos.x, 1, nextPos.z),
+            new THREE.Vector3(0.7, 1.8, 0.7)
+          );
+          const blocked = houseColliders.some((c) => c.intersectsBox(playerBox));
+          if (!blocked) {
+            player.position.copy(nextPos);
+          }
+        }
+
+        player.rotation.y = yaw;
+        const camOffset = new THREE.Vector3(Math.sin(yaw) * 7.5, 4.2, Math.cos(yaw) * 7.5);
+        camera.position.lerp(player.position.clone().add(camOffset), 0.12);
+        camera.lookAt(player.position.x, player.position.y + 1.4, player.position.z);
+      }
+
+      // Proximity detection
+      let closestPlot: WorldPlotRecord | null = null;
+      let closestHouse: WorldHouseRecord | null = null;
+      let bestDist = 11.5;
+
+      for (const plot of plots) {
+        const dist = Math.hypot(player.position.x - plot.pos_x, player.position.z - plot.pos_z);
+        if (dist < bestDist) {
+          bestDist = dist;
+          const h = houseByPlotId.get(plot.id) ?? null;
+          if (h) {
+            closestHouse = h;
+            closestPlot = null;
+          } else {
+            closestPlot = plot;
+            closestHouse = null;
+          }
+        }
+      }
+
+      if (closestPlot?.id !== nearbyPlotRef.current?.id) {
+        nearbyPlotRef.current = closestPlot;
+        setNearbyPlot(closestPlot);
+      }
+      if (closestHouse?.id !== nearbyHouseRef.current?.id) {
+        nearbyHouseRef.current = closestHouse;
+        setNearbyHouse(closestHouse);
+      }
+
+      renderer.render(scene, camera);
+    };
+
+    animate();
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("resize", onResize);
+      orbit.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, [config, plots, houseByPlotId]);
+
+  async function handleSubmitPlacement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedPlot || !selectedProjectId) return;
+    setSubmitting(true);
+    setError(null);
+    setFeedback(null);
+
+    const proj = userProjects.find((p) => p.id === selectedProjectId);
+    const scenePackage = buildDefaultHouseScenePackage(
+      proj?.name || "A3JS House",
+      preset,
+      pkgVersion.trim() || "1.0.0"
+    );
+
+    try {
+      const res = await fetch("/api/world/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: selectedProjectId,
+          plotId: selectedPlot.id,
+          deploymentUrl: proj?.deploymentUrl ?? "",
+          scenePackage,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setError(data.error || "Failed to submit placement request.");
+      } else {
+        setFeedback(`Placement request submitted for ${selectedPlot.plot_code}. Awaiting admin approval.`);
+        setPlots((prev) =>
+          prev.map((p) =>
+            p.id === selectedPlot.id ? { ...p, status: "pending_approval" } : p
+          )
+        );
+        setSelectedPlot((prev) => (prev ? { ...prev, status: "pending_approval" } : null));
+        router.refresh();
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="relative h-[calc(100vh-57px)] w-full overflow-hidden bg-[#090d16]">
+      <div ref={mountRef} className="h-full w-full" />
+
+      {loadingScene && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#090d16]/90 text-sm text-slate-300">
+          Loading {config.name}...
+        </div>
+      )}
+
+      {/* Top-Left HUD */}
+      <div className="absolute left-4 top-4 z-10 w-80 rounded-xl border border-slate-800 bg-[#090d16]/90 p-4 backdrop-blur">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-sm font-semibold text-white flex items-center gap-2">
+            <Compass className="h-4 w-4 text-emerald-400" />
+            {config.name}
+          </h1>
+          <button
+            type="button"
+            onClick={() => setCameraMode((m) => (m === "follow" ? "orbit" : "follow"))}
+            className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
+          >
+            {cameraMode === "follow" ? "3rd Person (V)" : "Free Orbit (V)"}
+          </button>
+        </div>
+        <p className="mt-1.5 text-[11px] text-slate-400">
+          WASD move · Q/Arrows turn · Shift sprint · E interact · V camera
+        </p>
+        <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-300">
+          <span>Plots: {plots.length}</span>
+          <span>Published Houses: {houses.length}</span>
+          <span>Available: {plots.filter((p) => p.status === "available").length}</span>
+        </div>
+        {!migrationReady && (
+          <p className="mt-2 rounded bg-amber-500/15 px-2 py-1 text-[11px] text-amber-200">
+            Preview mode: apply migration 009 to enable live plot persistence.
+          </p>
+        )}
+      </div>
+
+      {/* Bottom Proximity Prompt */}
+      {(nearbyPlot || nearbyHouse) && !selectedPlot && !selectedHouse && (
+        <div className="absolute bottom-6 left-1/2 z-10 -translate-x-1/2">
+          <button
+            type="button"
+            onClick={() => {
+              if (nearbyHouse) setSelectedHouse(nearbyHouse);
+              else if (nearbyPlot) setSelectedPlot(nearbyPlot);
+            }}
+            className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-[#090d16]/95 px-5 py-2.5 text-xs font-semibold text-white shadow-lg hover:bg-slate-900"
+          >
+            {nearbyHouse ? (
+              <>
+                <Home className="h-4 w-4 text-emerald-400" />
+                Press E — Inspect {nearbyHouse.title} (@{nearbyHouse.developer_username})
+              </>
+            ) : (
+              <>
+                <MapPin className="h-4 w-4 text-emerald-400" />
+                Press E — Select {nearbyPlot?.plot_code} ({nearbyPlot?.status})
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* House Info Panel */}
+      {selectedHouse && (
+        <div className="absolute right-4 top-4 z-20 w-80 rounded-xl border border-slate-800 bg-[#090d16]/95 p-5 backdrop-blur">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-white">{selectedHouse.title}</h2>
+              <p className="text-xs text-emerald-400">@{selectedHouse.developer_username}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedHouse(null)}
+              className="text-xs text-slate-400 hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-slate-400">
+            Package v{selectedHouse.scene_package_version} ·{" "}
+            {selectedHouse.scene_package.supportsInterior ? "Walkable Interior" : "Exterior Only"}
+          </p>
+          {selectedHouse.scene_package.rooms && selectedHouse.scene_package.rooms.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {selectedHouse.scene_package.rooms.map((r) => (
+                <span
+                  key={r.name}
+                  className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300"
+                >
+                  {r.label || r.name}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="mt-4 flex flex-col gap-2">
+            {selectedHouse.standalone_url && (
+              <a
+                href={selectedHouse.standalone_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open Standalone 3D House
+              </a>
+            )}
+            <Link
+              href={`/projects/${selectedHouse.project_id}`}
+              className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              View A3JS Project Details
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Plot Selection & Placement Request Panel */}
+      {selectedPlot && (
+        <div className="absolute right-4 top-4 z-20 w-96 rounded-xl border border-slate-800 bg-[#090d16]/95 p-5 backdrop-blur">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                {selectedPlot.plot_code} — {selectedPlot.label}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {selectedPlot.zone} · {selectedPlot.width}m × {selectedPlot.depth}m (max {selectedPlot.max_height}m)
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedPlot(null)}
+              className="text-xs text-slate-400 hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+
+          <p className="mt-3 text-xs text-slate-300">
+            Status: <span className="font-semibold text-emerald-400">{selectedPlot.status}</span>
+          </p>
+
+          {selectedPlot.status === "available" && isAuthenticated && userProjects.length > 0 && (
+            <form onSubmit={handleSubmitPlacement} className="mt-4 space-y-3 border-t border-slate-800 pt-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Select Your Project</label>
+                <select
+                  value={selectedProjectId}
+                  onChange={(e) => setSelectedProjectId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-[#0d1320] px-3 py-2 text-xs text-white"
+                >
+                  {userProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Scene Preset</label>
+                  <select
+                    value={preset}
+                    onChange={(e) => setPreset(e.target.value as ProceduralPreset)}
+                    className="w-full rounded-lg border border-slate-700 bg-[#0d1320] px-2.5 py-2 text-xs text-white"
+                  >
+                    <option value="erode-house-7-rooms">7-Room House</option>
+                    <option value="courtyard-villa">Courtyard Villa</option>
+                    <option value="modern-studio">Modern Studio</option>
+                    <option value="pavilion">Pavilion</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Package Version</label>
+                  <input
+                    type="text"
+                    value={pkgVersion}
+                    onChange={(e) => setPkgVersion(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-[#0d1320] px-2.5 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {submitting ? "Submitting..." : "Request Plot Placement"}
+              </button>
+            </form>
+          )}
+
+          {selectedPlot.status === "available" && !isAuthenticated && (
+            <p className="mt-4 text-xs text-slate-400">
+              <Link href="/login" className="text-emerald-400 underline">Sign in</Link> to request this plot for your A3JS house.
+            </p>
+          )}
+
+          {selectedPlot.status === "available" && isAuthenticated && userProjects.length === 0 && (
+            <p className="mt-4 text-xs text-slate-400">
+              Create a project in <Link href="/projects" className="text-emerald-400 underline">My Projects</Link> first.
+            </p>
+          )}
+
+          {error && <p className="mt-3 text-xs text-red-300">{error}</p>}
+          {feedback && (
+            <p className="mt-3 flex items-center gap-1.5 text-xs text-emerald-300">
+              <Sparkles className="h-3.5 w-3.5" />
+              {feedback}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
