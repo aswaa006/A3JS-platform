@@ -1,16 +1,11 @@
-import { Globe } from "lucide-react";
+import { AlertTriangle, Globe } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { createClient } from "@/lib/supabase/server";
-
-interface PublicProject {
-  id: string;
-  name: string;
-  slug: string;
-  description: string;
-  project_type: string;
-  updated_at: string;
-  profiles: { username: string; display_name: string } | null;
-}
+import {
+  fetchPublicExploreProjects,
+  type ExploreSupabaseLike,
+  type PublicExploreProject,
+} from "@/lib/projects/explore";
 
 export default async function ExplorePage() {
   const supabase = await createClient();
@@ -18,15 +13,12 @@ export default async function ExplorePage() {
     data: { user },
   } = supabase ? await supabase.auth.getUser() : { data: { user: null } };
 
-  let projects: PublicProject[] = [];
+  let projects: PublicExploreProject[] = [];
+  let loadError: string | null = null;
   if (supabase) {
-    const { data } = await supabase
-      .from("projects")
-      .select("id, name, slug, description, project_type, updated_at, profiles(username, display_name)")
-      .eq("visibility", "public")
-      .order("updated_at", { ascending: false })
-      .limit(24);
-    projects = (data as unknown as PublicProject[]) ?? [];
+    const result = await fetchPublicExploreProjects(supabase as unknown as ExploreSupabaseLike);
+    projects = result.projects;
+    loadError = result.error;
   }
 
   return (
@@ -47,6 +39,14 @@ export default async function ExplorePage() {
             Supabase environment variables are not configured yet. Configure{" "}
             <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
             <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> to load public projects.
+          </div>
+        ) : loadError ? (
+          <div className="mt-8 rounded-xl border border-red-500/30 bg-red-500/10 p-6 text-sm text-red-200 flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-red-400 mt-0.5" />
+            <div>
+              <p className="font-semibold text-red-100">Unable to load public projects</p>
+              <p className="mt-1 text-xs text-red-200/80">{loadError}</p>
+            </div>
           </div>
         ) : projects.length === 0 ? (
           <div className="mt-10 rounded-xl border border-dashed border-slate-800 bg-[#0d1320] p-12 text-center">

@@ -56,6 +56,7 @@ jobs:
           npm run test:builds
           npm run test:remediation
           npm run test:phase1
+          npm run test:explore
 
       - name: Production build
         run: npm run build
