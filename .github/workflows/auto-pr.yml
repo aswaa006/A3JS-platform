@@ -1,0 +1,71 @@
+name: Auto PR & Auto-Merge
+
+on:
+  push:
+    branches:
+      - "feat/**"
+      - "fix/**"
+      - "chore/**"
+      - "release/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ensure-pr:
+    if: github.repository_owner == 'aswaa006' && github.ref_name != 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Create or update PR and enable squash auto-merge
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const branch = context.ref.replace("refs/heads/", "");
+
+            const { data: existing } = await github.rest.pulls.list({
+              owner,
+              repo,
+              head: `${owner}:${branch}`,
+              base: "main",
+              state: "open",
+            });
+
+            let pr = existing[0];
+            if (!pr) {
+              const { data: created } = await github.rest.pulls.create({
+                owner,
+                repo,
+                title: `feat: automated PR for ${branch}`,
+                head: branch,
+                base: "main",
+                body: `Automated Pull Request created from \`${branch}\`.\n\nAuto-merge (squash) will execute only after all required \`verify\` checks and branch protections pass.`,
+              });
+              pr = created;
+              core.info(`Created PR #${pr.number}: ${pr.html_url}`);
+            } else {
+              core.info(`PR #${pr.number} already exists: ${pr.html_url}`);
+            }
+
+            if (!pr.auto_merge) {
+              await github.graphql(
+                `mutation($pullRequestId: ID!) {
+                  enablePullRequestAutoMerge(input: {
+                    pullRequestId: $pullRequestId,
+                    mergeMethod: SQUASH
+                  }) {
+                    pullRequest { number }
+                  }
+                }`,
+                { pullRequestId: pr.node_id }
+              );
+              core.info(`Enabled squash auto-merge on PR #${pr.number}`);
+            }
