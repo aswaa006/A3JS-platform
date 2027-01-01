@@ -6,18 +6,59 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Secret scan
+        run: |
+          if git ls-files | grep -E '(^\.env\.local$|\.pem$|\.key$)'; then
+            echo "ERROR: Sensitive file tracked in Git."
+            exit 1
+          fi
+          if git grep -nE '(sb_secret_[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)' -- ':(exclude).env.example' ':(exclude).github/workflows/ci.yml' ':(exclude)tests/builds.test.mjs'; then
+            echo "ERROR: Potential secret detected in tracked files."
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run build
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Dependency vulnerability check (critical)
+        run: npm audit --audit-level=critical
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Automated unit tests
+        run: |
+          npm run test:github
+          npm run test:builds
+          npm run test:remediation
+          npm run test:phase1
+
+      - name: Production build
+        run: npm run build
         env:
           NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
