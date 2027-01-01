@@ -4,6 +4,8 @@ import { ProjectDetailEditor } from "@/components/ProjectDetailEditor";
 import { createClient } from "@/lib/supabase/server";
 import { getWorkerConfig } from "@/lib/builds/worker-client";
 import type { ProjectBuildRecord, ProjectDeploymentRecord } from "@/lib/builds/types";
+import { getVercelOAuthConfig } from "@/lib/vercel/config";
+import type { ProjectVercelLinkRecord } from "@/lib/vercel/sync-service";
 
 function isMissingOptionalTableError(err: { code?: string; message?: string } | null): boolean {
   if (!err) return false;
@@ -36,6 +38,8 @@ export default async function ProjectDetailPage({
     { data: legacyDeployments, error: legacyDepErr },
     { data: buildsData, error: buildsErr },
     { data: m6Deployments, error: m6DepErr },
+    { data: vercelConn, error: vercelConnErr },
+    { data: vercelLink, error: vercelLinkErr },
   ] = await Promise.all([
     supabase
       .from("projects")
@@ -70,6 +74,16 @@ export default async function ProjectDetailPage({
       .eq("project_id", id)
       .order("created_at", { ascending: false })
       .limit(20),
+    supabase
+      .from("vercel_connections")
+      .select("connection_status")
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("project_vercel_links")
+      .select("*")
+      .eq("project_id", id)
+      .maybeSingle(),
   ]);
 
   if (!project) notFound();
@@ -79,6 +93,12 @@ export default async function ProjectDetailPage({
   }
   if (m6DepErr && !isMissingOptionalTableError(m6DepErr)) {
     throw new Error(m6DepErr.message);
+  }
+  if (vercelConnErr && !isMissingOptionalTableError(vercelConnErr)) {
+    throw new Error(vercelConnErr.message);
+  }
+  if (vercelLinkErr && !isMissingOptionalTableError(vercelLinkErr)) {
+    throw new Error(vercelLinkErr.message);
   }
 
   const mappedLegacyDeployments: ProjectDeploymentRecord[] = (legacyDeployments ?? []).map((d) => ({
@@ -109,6 +129,8 @@ export default async function ProjectDetailPage({
   const hasGitHubInstallation =
     ghConn?.connection_status === "connected" && Boolean(ghConn?.installation_id);
   const isBuildWorkerConfigured = getWorkerConfig().isConfigured;
+  const isVercelConnected = vercelConn?.connection_status === "connected";
+  const isVercelOAuthConfigured = getVercelOAuthConfig().isOAuthConfigured;
 
   return (
     <DashboardShell userEmail={user.email}>
@@ -118,6 +140,9 @@ export default async function ProjectDetailPage({
         initialRepository={repoMapping}
         hasGitHubInstallation={hasGitHubInstallation}
         isBuildWorkerConfigured={isBuildWorkerConfigured}
+        isVercelConnected={isVercelConnected}
+        isVercelOAuthConfigured={isVercelOAuthConfigured}
+        initialVercelLink={(vercelLink as ProjectVercelLinkRecord | null) ?? null}
         initialBuilds={(buildsData as ProjectBuildRecord[]) ?? []}
         initialDeployments={combinedDeployments}
       />
