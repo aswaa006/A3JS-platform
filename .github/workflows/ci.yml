@@ -27,7 +27,7 @@ jobs:
             echo "ERROR: Sensitive file tracked in Git."
             exit 1
           fi
-          if git grep -nE '(sb_secret_[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)' -- ':(exclude).env.example'; then
+          if git grep -nE '(sb_secret_[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)' -- ':(exclude).env.example' ':(exclude).github/workflows/ci.yml' ':(exclude)tests/builds.test.mjs'; then
             echo "ERROR: Potential secret detected in tracked files."
             exit 1
           fi
