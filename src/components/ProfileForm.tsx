@@ -71,7 +71,7 @@ export function ProfileForm({
     <div className="max-w-2xl">
       <h1 className="text-2xl font-bold text-white sm:text-3xl">Developer Profile</h1>
       <p className="mt-1 text-sm text-slate-400">
-        Signed in as <span className="text-slate-200">{email}</span>
+        A3JS Developer ID: <span className="font-mono text-emerald-400">{email}</span>
       </p>
 
       {error && (

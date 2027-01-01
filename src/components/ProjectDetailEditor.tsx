@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, GitBranch, Github, RefreshCw, Trash2, Unplug } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { ProjectBuildPublishPanel } from "@/components/ProjectBuildPublishPanel";
+import type { ProjectBuildRecord, ProjectDeploymentRecord } from "@/lib/builds/types";
 
 interface ProjectDetail {
   id: string;
@@ -15,6 +17,7 @@ interface ProjectDetail {
   project_type: string;
   visibility: string;
   status: string;
+  active_deployment_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -40,11 +43,17 @@ export function ProjectDetailEditor({
   isOwner,
   initialRepository,
   hasGitHubInstallation,
+  isBuildWorkerConfigured,
+  initialBuilds,
+  initialDeployments,
 }: {
   project: ProjectDetail;
   isOwner: boolean;
   initialRepository: ProjectRepoMapping | null;
   hasGitHubInstallation: boolean;
+  isBuildWorkerConfigured: boolean;
+  initialBuilds: ProjectBuildRecord[];
+  initialDeployments: ProjectDeploymentRecord[];
 }) {
   const router = useRouter();
   const [name, setName] = useState(project.name);
@@ -415,9 +424,19 @@ export function ProjectDetailEditor({
           </p>
         )}
 
-        <p className="text-xs text-slate-500">
-          Isolated 3D scene compilation & Vercel publishing to A3JS Explore will be added in Milestones 5–6.
-        </p>
+      </div>
+
+      <div className="mt-6">
+        <ProjectBuildPublishPanel
+          projectId={project.id}
+          isOwner={isOwner}
+          hasConnectedRepo={Boolean(repoMapping && repoMapping.connection_status === "connected")}
+          isBuildWorkerConfigured={isBuildWorkerConfigured}
+          latestCommitSha={repoMapping?.latest_commit_sha ?? null}
+          initialBuilds={initialBuilds}
+          initialDeployments={initialDeployments}
+          activeDeploymentId={project.active_deployment_id}
+        />
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { getSupabaseConfig } from "@/lib/env";
+import { getSupabaseConfig } from "../env.ts";
 
 export function createAdminClient() {
   const { url } = getSupabaseConfig();

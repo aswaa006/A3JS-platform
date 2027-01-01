@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { getGitHubAppConfig } from "@/lib/github/config";
 import { verifyWebhookSignature } from "@/lib/github/crypto";
+import { fetchInstallationToken } from "@/lib/github/app-client";
+import { evaluatePushCommitOrder, type CompareStatus } from "@/lib/github/push-order";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { createAndDispatchBuild } from "@/lib/builds/orchestrator";
+import { getWorkerConfig } from "@/lib/builds/worker-client";
 
 const SUPPORTED_EVENTS = new Set([
   "push",
@@ -53,6 +57,7 @@ export async function POST(request: Request) {
   const payload = JSON.parse(rawBody) as {
     action?: string;
     ref?: string;
+    before?: string;
     after?: string;
     installation?: { id?: number };
     repository?: { id?: number; full_name?: string; private?: boolean; default_branch?: string };
@@ -67,17 +72,61 @@ export async function POST(request: Request) {
   try {
     if (eventType === "push" && installationId && payload.repository?.id && payload.after) {
       const pushedBranch = payload.ref?.replace(/^refs\/heads\//, "") ?? "";
+      const isBranchDeletion = /^0+$/.test(payload.after);
       const { data: linked } = await admin
         .from("project_repositories")
-        .select("id, selected_branch")
+        .select("id, project_id, owner_id, full_name, selected_branch, latest_commit_sha")
         .eq("installation_id", installationId)
         .eq("github_repo_id", payload.repository.id);
 
       if (!linked || linked.length === 0) {
         status = "ignored";
       } else {
+        const workerReady = getWorkerConfig().isConfigured;
+        const ghAppReady = getGitHubAppConfig().isAppConfigured;
         for (const row of linked) {
           if (!pushedBranch || row.selected_branch === pushedBranch) {
+            if (isBranchDeletion) {
+              await admin
+                .from("project_repositories")
+                .update({
+                  latest_commit_sha: null,
+                  last_synced_at: new Date().toISOString(),
+                  connection_status: "unavailable",
+                })
+                .eq("id", row.id);
+              continue;
+            }
+
+            const orderCheck = await evaluatePushCommitOrder({
+              currentLatestSha: row.latest_commit_sha,
+              beforeSha: payload.before ?? null,
+              afterSha: payload.after,
+              compareCommits: ghAppReady
+                ? async (baseSha, headSha): Promise<CompareStatus> => {
+                    const token = await fetchInstallationToken(installationId);
+                    const cmpRes = await fetch(
+                      `https://api.github.com/repos/${row.full_name}/compare/${encodeURIComponent(baseSha)}...${encodeURIComponent(headSha)}`,
+                      {
+                        headers: {
+                          Authorization: `Bearer ${token}`,
+                          Accept: "application/vnd.github+json",
+                          "User-Agent": "A3JS-Platform",
+                        },
+                      }
+                    );
+                    if (!cmpRes.ok) return "unknown";
+                    const cmpData = (await cmpRes.json()) as { status?: CompareStatus };
+                    return cmpData.status ?? "unknown";
+                  }
+                : undefined,
+            });
+
+            if (!orderCheck.accept) {
+              status = "ignored";
+              continue;
+            }
+
             await admin
               .from("project_repositories")
               .update({
@@ -86,6 +135,19 @@ export async function POST(request: Request) {
                 connection_status: "connected",
               })
               .eq("id", row.id);
+
+            if (workerReady) {
+              await createAndDispatchBuild({
+                projectId: row.project_id,
+                ownerId: row.owner_id,
+                repositoryId: row.id,
+                installationId,
+                repoFullName: row.full_name,
+                branch: row.selected_branch,
+                commitSha: payload.after,
+                triggerSource: "webhook",
+              }).catch(() => {});
+            }
           }
         }
       }

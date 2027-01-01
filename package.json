@@ -10,6 +10,9 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test:github": "node --experimental-strip-types --test tests/github-crypto.test.mjs",
+    "test:builds": "node --experimental-strip-types --test tests/builds.test.mjs",
+    "test:remediation": "node --experimental-strip-types --test tests/remediation.test.mjs",
+    "test:phase1": "node --experimental-strip-types --test tests/phase1-external-deployment.test.mjs",
     "test:rls": "node --test tests/rls.test.mjs"
   },
   "dependencies": {

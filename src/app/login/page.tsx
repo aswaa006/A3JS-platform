@@ -4,7 +4,6 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Navbar } from "@/components/Navbar";
-import { createClient } from "@/lib/supabase/client";
 
 function LoginForm() {
   const router = useRouter();
@@ -12,7 +11,7 @@ function LoginForm() {
   const nextPath = searchParams.get("next") || "/dashboard";
   const setupMissing = searchParams.get("setup") === "missing";
 
-  const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -22,13 +21,17 @@ function LoginForm() {
     setError(null);
     setLoading(true);
     try {
-      const supabase = createClient();
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: username.trim().toLowerCase(),
+          password,
+        }),
       });
-      if (signInError) {
-        setError(signInError.message);
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setError(data.error || "Invalid username or password.");
         return;
       }
       router.push(nextPath);
@@ -62,17 +65,19 @@ function LoginForm() {
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
         <div>
-          <label className="block text-sm font-medium text-slate-300" htmlFor="email">
-            Email
+          <label className="block text-sm font-medium text-slate-300" htmlFor="username">
+            A3JS Developer ID
           </label>
           <input
-            id="email"
-            type="email"
+            id="username"
+            type="text"
             required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="username"
+            suppressHydrationWarning
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
             className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#090d16] px-3.5 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-            placeholder="dev@example.com"
+            placeholder="developer-02"
           />
         </div>
 
@@ -89,6 +94,7 @@ function LoginForm() {
             id="password"
             type="password"
             required
+            suppressHydrationWarning
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#090d16] px-3.5 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
@@ -99,6 +105,7 @@ function LoginForm() {
         <button
           type="submit"
           disabled={loading}
+          suppressHydrationWarning
           className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors"
         >
           {loading ? "Signing in..." : "Sign in"}

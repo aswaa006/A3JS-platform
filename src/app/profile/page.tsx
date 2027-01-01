@@ -3,6 +3,8 @@ import { DashboardShell } from "@/components/DashboardShell";
 import { ProfileForm } from "@/components/ProfileForm";
 import { createClient } from "@/lib/supabase/server";
 
+import { isSyntheticInternalEmail } from "@/lib/auth/identity";
+
 export default async function ProfilePage() {
   const supabase = await createClient();
   if (!supabase) redirect("/login?setup=missing");
@@ -18,11 +20,15 @@ export default async function ProfilePage() {
     .eq("id", user.id)
     .single();
 
+  const publicIdentity = isSyntheticInternalEmail(user.email)
+    ? `@${profile?.username ?? "developer"}`
+    : (user.email ?? `@${profile?.username ?? "developer"}`);
+
   return (
-    <DashboardShell userEmail={user.email}>
+    <DashboardShell userEmail={publicIdentity}>
       <ProfileForm
         userId={user.id}
-        email={user.email ?? ""}
+        email={publicIdentity}
         initialProfile={
           profile ?? {
             id: user.id,
