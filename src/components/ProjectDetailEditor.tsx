@@ -3,8 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Trash2 } from "lucide-react";
+import { ArrowLeft, GitBranch, Github, RefreshCw, Trash2, Unplug } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { ProjectBuildPublishPanel } from "@/components/ProjectBuildPublishPanel";
+import type { ProjectBuildRecord, ProjectDeploymentRecord } from "@/lib/builds/types";
 
 interface ProjectDetail {
   id: string;
@@ -15,16 +17,43 @@ interface ProjectDetail {
   project_type: string;
   visibility: string;
   status: string;
+  active_deployment_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+interface ProjectRepoMapping {
+  id: string;
+  full_name: string;
+  selected_branch: string;
+  default_branch: string;
+  visibility: string;
+  latest_commit_sha: string | null;
+  last_synced_at: string | null;
+  connection_status: string;
+}
+
+interface AccessibleRepoOption {
+  full_name: string;
+  default_branch: string;
 }
 
 export function ProjectDetailEditor({
   project,
   isOwner,
+  initialRepository,
+  hasGitHubInstallation,
+  isBuildWorkerConfigured,
+  initialBuilds,
+  initialDeployments,
 }: {
   project: ProjectDetail;
   isOwner: boolean;
+  initialRepository: ProjectRepoMapping | null;
+  hasGitHubInstallation: boolean;
+  isBuildWorkerConfigured: boolean;
+  initialBuilds: ProjectBuildRecord[];
+  initialDeployments: ProjectDeploymentRecord[];
 }) {
   const router = useRouter();
   const [name, setName] = useState(project.name);
@@ -35,6 +64,11 @@ export function ProjectDetailEditor({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [repoMapping, setRepoMapping] = useState<ProjectRepoMapping | null>(initialRepository);
+  const [repoOptions, setRepoOptions] = useState<AccessibleRepoOption[]>([]);
+  const [selectedFullName, setSelectedFullName] = useState("");
+  const [selectedBranch, setSelectedBranch] = useState("main");
+  const [repoBusy, setRepoBusy] = useState(false);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -79,6 +113,87 @@ export function ProjectDetailEditor({
     }
     router.push("/projects");
     router.refresh();
+  }
+
+  async function handleLoadRepoOptions() {
+    setRepoBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/github/repositories");
+      const data = (await res.json()) as { repositories?: AccessibleRepoOption[]; error?: string };
+      if (!res.ok) {
+        setError(data.error || "Failed to load GitHub repositories.");
+        return;
+      }
+      const list = data.repositories ?? [];
+      setRepoOptions(list);
+      if (list.length > 0) {
+        setSelectedFullName(list[0].full_name);
+        setSelectedBranch(list[0].default_branch);
+      }
+    } finally {
+      setRepoBusy(false);
+    }
+  }
+
+  async function handleLinkRepo(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedFullName) return;
+    setRepoBusy(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/repository`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fullName: selectedFullName, branch: selectedBranch }),
+      });
+      const data = (await res.json()) as { repository?: ProjectRepoMapping; error?: string };
+      if (!res.ok) {
+        setError(data.error || "Failed to link repository.");
+        return;
+      }
+      setRepoMapping(data.repository ?? null);
+      setFeedback("Repository linked and synchronised.");
+      router.refresh();
+    } finally {
+      setRepoBusy(false);
+    }
+  }
+
+  async function handleSyncRepo() {
+    setRepoBusy(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/repository/sync`, { method: "POST" });
+      const data = (await res.json()) as { repository?: ProjectRepoMapping; error?: string };
+      if (!res.ok) {
+        setError(data.error || "Sync failed.");
+        return;
+      }
+      setRepoMapping(data.repository ?? null);
+      setFeedback("Repository metadata refreshed.");
+      router.refresh();
+    } finally {
+      setRepoBusy(false);
+    }
+  }
+
+  async function handleUnlinkRepo() {
+    if (!window.confirm("Disconnect this GitHub repository from the project?")) return;
+    setRepoBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/repository`, { method: "DELETE" });
+      if (res.ok) {
+        setRepoMapping(null);
+        setFeedback("Repository disconnected.");
+        router.refresh();
+      }
+    } finally {
+      setRepoBusy(false);
+    }
   }
 
   return (
@@ -199,12 +314,129 @@ export function ProjectDetailEditor({
         )}
       </form>
 
-      <div className="mt-6 rounded-xl border border-slate-800 bg-[#0d1320] p-6">
-        <h2 className="text-base font-semibold text-white">3D Publishing & Repository Link</h2>
-        <p className="mt-2 text-sm text-slate-400">
-          GitHub repository linking (Milestone 4) and isolated static 3D bundle publishing to A3JS Explore
-          (Milestones 5–6) are not active yet.
-        </p>
+      <div className="mt-6 rounded-xl border border-slate-800 bg-[#0d1320] p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <Github className="h-5 w-5 text-white" />
+            <h2 className="text-base font-semibold text-white">Connected GitHub Repository</h2>
+          </div>
+          {repoMapping && isOwner && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={repoBusy}
+                onClick={handleSyncRepo}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${repoBusy ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+              <button
+                type="button"
+                disabled={repoBusy}
+                onClick={handleUnlinkRepo}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/10"
+              >
+                <Unplug className="h-3.5 w-3.5" />
+                Unlink
+              </button>
+            </div>
+          )}
+        </div>
+
+        {repoMapping ? (
+          <div className="grid gap-3 rounded-lg border border-slate-800 bg-[#090d16] p-4 sm:grid-cols-2 text-xs">
+            <div>
+              <span className="text-slate-500">Repository</span>
+              <p className="mt-0.5 font-mono text-sm text-white">{repoMapping.full_name}</p>
+            </div>
+            <div>
+              <span className="text-slate-500">Status</span>
+              <p className="mt-0.5 font-medium text-emerald-400">{repoMapping.connection_status}</p>
+            </div>
+            <div>
+              <span className="text-slate-500">Selected Branch</span>
+              <p className="mt-0.5 font-mono text-slate-200 flex items-center gap-1">
+                <GitBranch className="h-3.5 w-3.5" /> {repoMapping.selected_branch}
+              </p>
+            </div>
+            <div>
+              <span className="text-slate-500">Latest Commit SHA</span>
+              <p className="mt-0.5 font-mono text-slate-200">
+                {repoMapping.latest_commit_sha ? repoMapping.latest_commit_sha.slice(0, 12) : "—"}
+              </p>
+            </div>
+          </div>
+        ) : isOwner && hasGitHubInstallation ? (
+          <div className="space-y-3">
+            {repoOptions.length === 0 ? (
+              <button
+                type="button"
+                disabled={repoBusy}
+                onClick={handleLoadRepoOptions}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-200 hover:border-slate-500"
+              >
+                {repoBusy ? "Loading repositories..." : "Connect Repository"}
+              </button>
+            ) : (
+              <form onSubmit={handleLinkRepo} className="grid gap-3 sm:grid-cols-3">
+                <select
+                  value={selectedFullName}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedFullName(val);
+                    const found = repoOptions.find((r) => r.full_name === val);
+                    if (found) setSelectedBranch(found.default_branch);
+                  }}
+                  className="rounded-lg border border-slate-700 bg-[#090d16] px-3 py-2 text-xs text-white sm:col-span-2"
+                >
+                  {repoOptions.map((r) => (
+                    <option key={r.full_name} value={r.full_name}>
+                      {r.full_name}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  <input
+                    value={selectedBranch}
+                    onChange={(e) => setSelectedBranch(e.target.value)}
+                    placeholder="main"
+                    className="w-full rounded-lg border border-slate-700 bg-[#090d16] px-3 py-2 text-xs text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={repoBusy}
+                    className="shrink-0 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                  >
+                    Link
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        ) : (
+          <p className="text-sm text-slate-400">
+            Connect your GitHub account and A3JS App installation on{" "}
+            <Link href="/github" className="text-emerald-400 hover:underline">
+              GitHub Connections
+            </Link>{" "}
+            to link a repository.
+          </p>
+        )}
+
+      </div>
+
+      <div className="mt-6">
+        <ProjectBuildPublishPanel
+          projectId={project.id}
+          isOwner={isOwner}
+          hasConnectedRepo={Boolean(repoMapping && repoMapping.connection_status === "connected")}
+          isBuildWorkerConfigured={isBuildWorkerConfigured}
+          latestCommitSha={repoMapping?.latest_commit_sha ?? null}
+          initialBuilds={initialBuilds}
+          initialDeployments={initialDeployments}
+          activeDeploymentId={project.active_deployment_id}
+        />
       </div>
     </div>
   );

@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { DashboardShell } from "@/components/DashboardShell";
 import { GitHubPlaceholder } from "@/components/GitHubPlaceholder";
 import { createClient } from "@/lib/supabase/server";
+import { isSyntheticInternalEmail } from "@/lib/auth/identity";
 
 export default async function SettingsPage() {
   const supabase = await createClient();
@@ -12,13 +13,23 @@ export default async function SettingsPage() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("username")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  const publicIdentity = isSyntheticInternalEmail(user.email)
+    ? `@${profile?.username ?? "developer"}`
+    : (user.email ?? `@${profile?.username ?? "developer"}`);
+
   return (
-    <DashboardShell userEmail={user.email}>
+    <DashboardShell userEmail={publicIdentity}>
       <div className="max-w-3xl space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-white sm:text-3xl">Account & Integrations</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Account: <span className="text-slate-200">{user.email}</span>
+            Developer ID: <span className="font-mono text-emerald-400">{publicIdentity}</span>
           </p>
         </div>
 

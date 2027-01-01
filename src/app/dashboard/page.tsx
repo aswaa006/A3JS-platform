@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { ArrowRight, FolderPlus, Lock, Globe, Layers } from "lucide-react";
 import { DashboardShell } from "@/components/DashboardShell";
 import { createClient } from "@/lib/supabase/server";
+import { isSyntheticInternalEmail } from "@/lib/auth/identity";
 
 export default async function DashboardPage() {
   const supabase = await createClient();
@@ -30,15 +31,19 @@ export default async function DashboardPage() {
   const publicCount = list.filter((p) => p.visibility === "public").length;
   const privateCount = list.filter((p) => p.visibility === "private").length;
 
+  const publicIdentity = isSyntheticInternalEmail(user.email)
+    ? `@${profile?.username ?? "developer"}`
+    : (user.email ?? `@${profile?.username ?? "developer"}`);
+
   return (
-    <DashboardShell userEmail={user.email}>
+    <DashboardShell userEmail={publicIdentity}>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-white sm:text-3xl">
             Welcome back, {profile?.display_name || profile?.username || "Developer"}
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            @{profile?.username ?? "developer"} · Manage your A3JS projects and visibility.
+            Developer ID: <span className="font-mono text-emerald-400">@{profile?.username ?? "developer"}</span> · Manage your A3JS projects and visibility.
           </p>
         </div>
 
