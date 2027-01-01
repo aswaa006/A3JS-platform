@@ -14,6 +14,7 @@ import {
   Settings,
   User,
   BookOpen,
+  Github,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -22,6 +23,7 @@ const NAV_ITEMS = [
   { href: "/projects", label: "My Projects", icon: FolderKanban },
   { href: "/explore", label: "A3JS Explore", icon: Compass },
   { href: "/components", label: "Components", icon: Package },
+  { href: "/github", label: "GitHub Connections", icon: Github },
   { href: "/settings#contributions", label: "Contributions", icon: GitPullRequest, soon: true },
   { href: "/settings#deployments", label: "Deployments", icon: Rocket, soon: true },
   { href: "/docs", label: "Documentation", icon: BookOpen },

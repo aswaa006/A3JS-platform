@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { getSupabaseConfig } from "@/lib/env";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/projects", "/profile", "/settings"];
+const PROTECTED_PREFIXES = ["/dashboard", "/projects", "/profile", "/github", "/settings"];
 
 export async function middleware(request: NextRequest) {
   const { url, anonKey, isConfigured } = getSupabaseConfig();
