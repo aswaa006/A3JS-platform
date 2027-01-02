@@ -18,6 +18,7 @@
     "test:world": "node --experimental-strip-types --test tests/open-world.test.mjs",
     "test:world-source": "node --experimental-strip-types --test tests/open-world-source.test.mjs",
     "test:world-parity": "node --experimental-strip-types --test tests/erode-house-parity-collision.test.mjs",
+    "test:world-doors": "node --experimental-strip-types --test tests/open-world-doors.test.mjs",
     "test:rls": "node --test tests/rls.test.mjs"
   },
   "dependencies": {
