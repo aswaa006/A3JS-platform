@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { A3JSDoorRegistration } from "./entry-contract";
 
 export interface ObbCollider {
   kind: "obb";
@@ -44,7 +45,11 @@ export interface HouseCollisionSet {
 const EXCLUDED_NAME_RE =
   /^(FLOOR|.*_FLOOR|CEILING|.*_CEILING|CEILING_FAN|BED_CEILING_FAN|.*_LIGHT|.*_BULB|CLOCK|CALENDAR|MEDALS|ELEC_BOX|AC_UNIT|AC_STABILIZER|BED_CURTAINS|CLOTHES_LINE|TOWEL_ROD|FLOOR_MAT|TOILET_PLATFORM|CHARACTER_001|BEDSHEET|PILLOW|FOLDED_BLANKET|WATER_PURIFIER|DISH_RACK|DISPLAY_NICHE|MIRROR_001|CLOTHES_RACK|HANGING_CLOTHES|UPPER_LEDGE_ITEMS|WALL_ACCESSORIES|REMOTE_001|BOTTLE_YELLOW_001|LAPTOP_001|TV_CRT_001|CRT_TV_001|PRESSURE_COOKER|MIXER|STEEL_CANISTERS|SPICE_JARS|TOILETRY_CONTAINERS|TOILET_BOTTLES)/i;
 
-function getAncestorInfo(obj: THREE.Object3D, stopAt: THREE.Object3D): {
+function getAncestorInfo(
+  obj: THREE.Object3D,
+  stopAt: THREE.Object3D,
+  pivotToDoorId?: Map<THREE.Object3D, string>
+): {
   excluded: boolean;
   doorId: string | null;
   visible: boolean;
@@ -56,8 +61,11 @@ function getAncestorInfo(obj: THREE.Object3D, stopAt: THREE.Object3D): {
     if (cur.name && EXCLUDED_NAME_RE.test(cur.name)) {
       return { excluded: true, doorId: null, visible: true };
     }
-    if (!doorId && (/_hinge$/i.test(cur.name) || cur.userData?.a3jsDoor === true)) {
-      doorId = cur.name || "door";
+    if (!doorId && pivotToDoorId?.has(cur)) {
+      doorId = pivotToDoorId.get(cur) ?? null;
+    }
+    if (!doorId && (/_hinge(_[lr])?$/i.test(cur.name) || cur.userData?.a3jsDoor === true)) {
+      doorId = cur.parent?.name || cur.name || "door";
     }
     cur = cur.parent;
   }
@@ -216,7 +224,8 @@ function buildObbFromMesh(
 export function buildHouseCollisionSet(
   houseId: string,
   root: THREE.Object3D,
-  groundY = 0.08
+  groundY = 0.08,
+  doors: A3JSDoorRegistration[] = []
 ): HouseCollisionSet {
   root.updateMatrixWorld(true);
   const colliders: HouseCollider[] = [];
@@ -224,10 +233,17 @@ export function buildHouseCollisionSet(
   const minWalkY = groundY + 0.14;
   const maxWalkY = groundY + 1.55;
 
+  const pivotToDoorId = new Map<THREE.Object3D, string>();
+  for (const door of doors) {
+    for (const h of door.hinges) {
+      pivotToDoorId.set(h.pivot, door.id);
+    }
+  }
+
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh || !mesh.geometry) return;
-    const { excluded, doorId } = getAncestorInfo(mesh, root);
+    const { excluded, doorId } = getAncestorInfo(mesh, root, pivotToDoorId);
     if (excluded) return;
 
     const aabb = new THREE.Box3().setFromObject(mesh);

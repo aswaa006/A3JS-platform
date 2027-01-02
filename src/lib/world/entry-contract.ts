@@ -1,5 +1,31 @@
 import type * as THREE from "three";
 
+export type A3JSDoorState = "CLOSED" | "OPENING" | "OPEN" | "CLOSING" | "LOCKED";
+
+export interface A3JSDoorHingeSpec {
+  pivot: THREE.Object3D;
+  closedRotationY: number;
+  openRotationY: number;
+}
+
+export interface A3JSDoorRegistration {
+  id: string;
+  label: string;
+  root: THREE.Object3D;
+  hinges: A3JSDoorHingeSpec[];
+  state: A3JSDoorState;
+  interactionRange: number;
+  duration: number;
+  enabled: boolean;
+  readonly isOpen: boolean;
+  readonly isPassable: boolean;
+  getWorldPosition: (out?: THREE.Vector3) => THREE.Vector3;
+  toggle: () => A3JSDoorState;
+  open: () => A3JSDoorState;
+  close: () => A3JSDoorState;
+  update: (dt: number) => void;
+}
+
 export interface A3JSHouseInteraction {
   id: string;
   label: string;
@@ -21,6 +47,7 @@ export interface A3JSHouseRuntimeContext {
   };
   registerDisposable: (resource: { dispose: () => void }) => void;
   registerUpdate?: (cb: (dt: number) => void) => void;
+  registerDoor?: (door: A3JSDoorRegistration) => void;
   addInteraction: (interaction: A3JSHouseInteraction) => void;
 }
 

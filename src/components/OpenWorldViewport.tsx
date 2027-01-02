@@ -7,10 +7,13 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Compass, ExternalLink, Home, MapPin, Send, Sparkles } from "lucide-react";
+import type { A3JSDoorRegistration, A3JSDoorState } from "@/lib/world/entry-contract";
 import type { WorldConfigRecord, WorldHouseRecord, WorldPlotRecord } from "@/lib/world/registry";
 import { loadAndBuildWorldHouse } from "@/lib/world/house-builder";
 import { buildHouseCollisionSet, resolveAvatarMovement, type HouseCollisionSet } from "@/lib/world/house-collision";
 import { buildDefaultHouseScenePackage, type ProceduralPreset } from "@/lib/world/scene-package";
+import { createCharacterModel } from "@/lib/world/avatar/createCharacterModel";
+import { CharacterAnimator } from "@/lib/world/avatar/characterAnimator";
 
 interface UserProjectOption {
   id: string;
@@ -46,7 +49,7 @@ export function OpenWorldViewport({
 
   const [nearbyPlot, setNearbyPlot] = useState<WorldPlotRecord | null>(null);
   const [nearbyHouse, setNearbyHouse] = useState<WorldHouseRecord | null>(null);
-  const [nearbyDoor, setNearbyDoor] = useState<{ id: string; label: string; isOpen: boolean } | null>(null);
+  const [nearbyDoor, setNearbyDoor] = useState<{ id: string; label: string; isOpen: boolean; state?: A3JSDoorState } | null>(null);
   const [selectedPlot, setSelectedPlot] = useState<WorldPlotRecord | null>(null);
   const [selectedHouse, setSelectedHouse] = useState<WorldHouseRecord | null>(null);
 
@@ -192,23 +195,27 @@ export function OpenWorldViewport({
     const houseCollisionSets: HouseCollisionSet[] = [];
     const houseDisposables: Array<{ dispose: () => void }> = [];
     const houseUpdates: Array<(dt: number) => void> = [];
+    const walkableSurfaces: THREE.Object3D[] = [ground];
+    const groundRaycaster = new THREE.Raycaster();
+    const downDir = new THREE.Vector3(0, -1, 0);
+    const rayOrigin = new THREE.Vector3();
     interface DoorEntry {
       id: string;
-      label: string;
-      hinge: THREE.Object3D;
-      isOpen: boolean;
-      closedAngle: number;
-      openAngle: number;
-      targetAngle: number;
+      door: A3JSDoorRegistration;
     }
     const interactiveDoors: DoorEntry[] = [];
+    const doorById = new Map<string, A3JSDoorRegistration>();
 
     toggleDoorByIdRef.current = (doorId: string) => {
-      const door = interactiveDoors.find((d) => d.id === doorId);
-      if (!door) return;
-      door.isOpen = !door.isOpen;
-      door.targetAngle = door.isOpen ? door.openAngle : door.closedAngle;
-      setNearbyDoor({ id: door.id, label: door.label, isOpen: door.isOpen });
+      const entry = interactiveDoors.find((d) => d.id === doorId);
+      if (!entry) return;
+      entry.door.toggle();
+      setNearbyDoor({
+        id: entry.id,
+        label: entry.door.label,
+        isOpen: entry.door.isOpen,
+        state: entry.door.state,
+      });
     };
 
     for (const plot of plots) {
@@ -219,6 +226,7 @@ export function OpenWorldViewport({
       pad.position.set(plot.pos_x, 0.04, plot.pos_z);
       pad.receiveShadow = true;
       scene.add(pad);
+      walkableSurfaces.push(pad);
 
       const border = new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.BoxGeometry(plot.width, 0.14, plot.depth)),
@@ -238,31 +246,21 @@ export function OpenWorldViewport({
           built.group.rotation.y = plot.rotation_y;
           scene.add(built.group);
           built.group.updateMatrixWorld(true);
-          const collisionSet = buildHouseCollisionSet(house.id, built.group, plot.pos_y + 0.08);
+          const collisionSet = buildHouseCollisionSet(house.id, built.group, plot.pos_y + 0.08, built.doors);
           houseCollisionSets.push(collisionSet);
           houseDisposables.push(collisionSet, ...built.disposables);
           houseUpdates.push(...built.updates);
 
-          // Discover all hinged doors inside the loaded house
+          for (const door of built.doors) {
+            const fullId = `${house.id}:${door.id}`;
+            interactiveDoors.push({ id: fullId, door });
+            doorById.set(fullId, door);
+          }
+
+          // Discover walkable floor surfaces inside the loaded house
           built.group.traverse((obj) => {
-            if (/_hinge$/i.test(obj.name) || obj.userData?.a3jsDoor === true) {
-              const initY = obj.rotation.y;
-              const startsOpen = Math.abs(initY) > 0.2;
-              const closedAngle = 0;
-              const openAngle = startsOpen ? initY : Math.PI * 0.48;
-              const cleanLabel = obj.name
-                .replace(/_hinge$/i, "")
-                .replace(/_\d+$/, "")
-                .replace(/_/g, " ");
-              interactiveDoors.push({
-                id: `${house.id}:${obj.name || interactiveDoors.length}`,
-                label: cleanLabel || "Door",
-                hinge: obj,
-                isOpen: startsOpen,
-                closedAngle,
-                openAngle,
-                targetAngle: initY,
-              });
+            if (obj instanceof THREE.Mesh && /FLOOR|PLATFORM|STEP|STAIR|PORCH/i.test(obj.name)) {
+              walkableSurfaces.push(obj);
             }
           });
 
@@ -274,54 +272,50 @@ export function OpenWorldViewport({
       }
     }
 
-    // Playable Avatar (stylised humanoid for GTA-style 3rd-person back view)
-    const player = new THREE.Group();
-    const shirtMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xd99b72, roughness: 0.6 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 });
-
-    const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.78, 0.2), pantsMat);
-    leftLeg.position.set(-0.12, 0.39, 0);
-    leftLeg.castShadow = true;
-    const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.78, 0.2), pantsMat);
-    rightLeg.position.set(0.12, 0.39, 0);
-    rightLeg.castShadow = true;
-
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.24), shirtMat);
-    torso.position.set(0, 1.09, 0);
-    torso.castShadow = true;
-
-    const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.54, 0.16), shirtMat);
-    leftArm.position.set(-0.32, 1.08, 0);
-    leftArm.castShadow = true;
-    const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.54, 0.16), shirtMat);
-    rightArm.position.set(0.32, 1.08, 0);
-    rightArm.castShadow = true;
-
-    const headGroup = new THREE.Group();
-    headGroup.position.set(0, 1.58, 0);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 16), skinMat);
-    head.castShadow = true;
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      hairMat
-    );
-    hair.position.y = 0.02;
-    headGroup.add(head, hair);
-
-    player.add(leftLeg, rightLeg, torso, leftArm, rightArm, headGroup);
+    // Playable Avatar (erhouse CHARACTER_001 model, proportions & face, white shirt)
+    const PLAYER_SCALE = 1.0625; // Matches Erode House resident world scale (0.85 * 1.25)
+    const player = createCharacterModel({
+      castShadow: true,
+      receiveShadow: true,
+      shirtColor: "#f8fafc",
+    });
+    player.scale.setScalar(PLAYER_SCALE);
     player.position.set(config.spawn_x, 0, config.spawn_z);
+    player.rotation.y = Math.PI;
     scene.add(player);
+
+    const playerAnimator = new CharacterAnimator(player);
+    const headAndNeckParts: THREE.Object3D[] = [];
+    const runtimeNodes = (player.userData.sculptRuntime?.nodes ?? {}) as Record<string, THREE.Object3D | undefined>;
+    for (const key of ["head", "neck"]) {
+      const node = runtimeNodes[key];
+      if (!node) continue;
+      for (const child of node.children) {
+        if (
+          child instanceof THREE.Mesh ||
+          (child instanceof THREE.Group && child.name !== "shoulder_l" && child.name !== "shoulder_r")
+        ) {
+          headAndNeckParts.push(child);
+        }
+      }
+    }
 
     const keys = new Set<string>();
     let yaw = 0;
     let pitch = 0.20;
-    let zoom = 3.1;
+    let zoom = 2.15;
     let isDragging = false;
     let lastMouseX = 0;
     let lastMouseY = 0;
-    let walkPhase = 0;
+    let velY = 0;
+    let grounded = true;
+    let landTimer = 0;
+
+    const normalizeAngle = (a: number) => {
+      while (a > Math.PI) a -= Math.PI * 2;
+      while (a < -Math.PI) a += Math.PI * 2;
+      return a;
+    };
 
     const onPointerDown = (e: PointerEvent) => {
       if (cameraModeRef.current === "orbit") return;
@@ -350,7 +344,7 @@ export function OpenWorldViewport({
     };
     const onWheel = (e: WheelEvent) => {
       if (cameraModeRef.current !== "third-person") return;
-      zoom = THREE.MathUtils.clamp(zoom + e.deltaY * 0.004, 1.8, 12);
+      zoom = THREE.MathUtils.clamp(zoom + e.deltaY * 0.002, 1.15, 4.2);
     };
 
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
@@ -380,6 +374,11 @@ export function OpenWorldViewport({
           setSelectedPlot(nearbyPlotRef.current);
           setSelectedHouse(null);
         }
+      }
+      if (e.code === "Space" && grounded && cameraModeRef.current !== "orbit") {
+        velY = 5.8;
+        grounded = false;
+        playerAnimator.transitionTo("jump", 0.08);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => keys.delete(e.code);
@@ -419,7 +418,8 @@ export function OpenWorldViewport({
         if (keys.has("KeyA")) strafe -= 1;
         if (keys.has("KeyD")) strafe += 1;
 
-        const speed = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 9.5 : 5.2;
+        const isRunning = keys.has("ShiftLeft") || keys.has("ShiftRight");
+        const speed = isRunning ? 3.1 : 1.45;
         const isMoving = forward !== 0 || strafe !== 0;
         if (isMoving) {
           const dir = new THREE.Vector3(
@@ -433,54 +433,90 @@ export function OpenWorldViewport({
             dir.x * speed * dt,
             dir.z * speed * dt,
             houseCollisionSets,
-            (doorId) => interactiveDoors.find((d) => d.id === doorId)?.isOpen ?? false,
-            0.26
+            (doorId) => doorById.get(doorId)?.isPassable ?? false,
+            0.27
           );
           const halfW = config.ground_width / 2 - 2;
           const halfD = config.ground_depth / 2 - 2;
           resolved.x = THREE.MathUtils.clamp(resolved.x, -halfW, halfW);
           resolved.z = THREE.MathUtils.clamp(resolved.z, -halfD, halfD);
-          player.position.copy(resolved);
-          walkPhase += dt * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 13 : 8);
-          const swing = Math.sin(walkPhase) * 0.45;
-          leftLeg.rotation.x = swing;
-          rightLeg.rotation.x = -swing;
-          leftArm.rotation.x = -swing * 0.7;
-          rightArm.rotation.x = swing * 0.7;
-        } else {
-          leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, 0, dt * 10);
-          rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0, dt * 10);
-          leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0, dt * 10);
-          rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0, dt * 10);
+          player.position.x = resolved.x;
+          player.position.z = resolved.z;
+
+          if (cameraModeRef.current === "third-person") {
+            const targetYaw = Math.atan2(dir.x, dir.z);
+            const diff = normalizeAngle(targetYaw - player.rotation.y);
+            player.rotation.y += diff * Math.min(1, dt * 11);
+          }
         }
 
-        player.rotation.y = yaw;
+        if (cameraModeRef.current === "first-person") {
+          player.rotation.y = yaw + Math.PI;
+        }
+
+        // Sample ground / plot pad / house floor height at player XZ
+        rayOrigin.set(player.position.x, Math.max(0.8, player.position.y + 0.75), player.position.z);
+        groundRaycaster.set(rayOrigin, downDir);
+        groundRaycaster.far = 3.0;
+        const groundHits = groundRaycaster.intersectObjects(walkableSurfaces, false);
+        const groundY = groundHits.length > 0 ? groundHits[0].point.y : 0;
+
+        // Jump & gravity matching erhouse CharacterController
+        if (!grounded) {
+          velY -= 18.0 * dt;
+          player.position.y += velY * dt;
+          if (player.position.y <= groundY) {
+            player.position.y = groundY;
+            velY = 0;
+            grounded = true;
+            landTimer = 0.22;
+            playerAnimator.transitionTo("land", 0.06);
+          }
+        } else {
+          player.position.y =
+            Math.abs(player.position.y - groundY) < 0.005
+              ? groundY
+              : THREE.MathUtils.lerp(player.position.y, groundY, Math.min(1, dt * 18));
+          if (landTimer > 0) landTimer -= dt;
+        }
+
+        if (grounded && landTimer <= 0) {
+          if (isMoving) {
+            playerAnimator.transitionTo(isRunning ? "run" : "walk", 0.14);
+          } else {
+            playerAnimator.transitionTo("idle", 0.18);
+          }
+        }
+        playerAnimator.update(dt);
 
         if (cameraModeRef.current === "first-person") {
-          headGroup.visible = false;
+          for (const part of headAndNeckParts) part.visible = false;
+          const horizFwdX = -Math.sin(yaw);
+          const horizFwdZ = -Math.cos(yaw);
           const eyePos = new THREE.Vector3(
-            player.position.x,
-            player.position.y + 1.62,
-            player.position.z
+            player.position.x + horizFwdX * 0.13 * PLAYER_SCALE,
+            player.position.y + 1.43 * PLAYER_SCALE,
+            player.position.z + horizFwdZ * 0.13 * PLAYER_SCALE
           );
           camera.position.copy(eyePos);
           const lookDir = new THREE.Vector3(
-            -Math.sin(yaw) * Math.cos(pitch),
+            horizFwdX * Math.cos(pitch),
             -Math.sin(pitch),
-            -Math.cos(yaw) * Math.cos(pitch)
+            horizFwdZ * Math.cos(pitch)
           );
           camera.lookAt(eyePos.clone().add(lookDir));
         } else {
-          headGroup.visible = true;
+          for (const part of headAndNeckParts) part.visible = true;
+          const pivotY = player.position.y + 1.21 * PLAYER_SCALE;
           const horizDist = Math.cos(pitch) * zoom;
-          const vertDist = Math.sin(pitch) * zoom + 1.55;
+          const vertDist = Math.sin(pitch) * zoom + 1.21 * PLAYER_SCALE;
           const camOffset = new THREE.Vector3(
             Math.sin(yaw) * horizDist,
             vertDist,
             Math.cos(yaw) * horizDist
           );
-          camera.position.lerp(player.position.clone().add(camOffset), 0.22);
-          camera.lookAt(player.position.x, player.position.y + 1.48, player.position.z);
+          camera.position.lerp(player.position.clone().add(camOffset), Math.min(1, dt * 14));
+          camera.lookAt(player.position.x, pivotY, player.position.z);
         }
       }
 
@@ -489,21 +525,17 @@ export function OpenWorldViewport({
         updateFn(dt);
       }
 
-      // Smoothly animate doors & detect nearest door
+      // Detect nearest interactive door
       const doorWorldPos = new THREE.Vector3();
       let closestDoor: DoorEntry | null = null;
-      let bestDoorDist = 2.6;
-      for (const door of interactiveDoors) {
-        door.hinge.rotation.y = THREE.MathUtils.lerp(
-          door.hinge.rotation.y,
-          door.targetAngle,
-          Math.min(1, dt * 8)
-        );
-        door.hinge.getWorldPosition(doorWorldPos);
+      let bestDoorDist = Infinity;
+      for (const entry of interactiveDoors) {
+        if (!entry.door.enabled) continue;
+        entry.door.getWorldPosition(doorWorldPos);
         const dDist = Math.hypot(player.position.x - doorWorldPos.x, player.position.z - doorWorldPos.z);
-        if (dDist < bestDoorDist) {
+        if (dDist <= entry.door.interactionRange && dDist < bestDoorDist) {
           bestDoorDist = dDist;
-          closestDoor = door;
+          closestDoor = entry;
         }
       }
 
@@ -511,7 +543,12 @@ export function OpenWorldViewport({
         nearbyDoorIdRef.current = closestDoor?.id ?? null;
         setNearbyDoor(
           closestDoor
-            ? { id: closestDoor.id, label: closestDoor.label, isOpen: closestDoor.isOpen }
+            ? {
+                id: closestDoor.id,
+                label: closestDoor.door.label,
+                isOpen: closestDoor.door.isOpen,
+                state: closestDoor.door.state,
+              }
             : null
         );
       }
@@ -561,6 +598,8 @@ export function OpenWorldViewport({
       window.removeEventListener("pointerup", onPointerUp);
       renderer.domElement.removeEventListener("wheel", onWheel);
       toggleDoorByIdRef.current = null;
+      playerAnimator.mixer.stopAllAction();
+      playerAnimator.mixer.uncacheRoot(player);
       houseDisposables.forEach((d) => d.dispose());
       envTarget.dispose();
       orbit.dispose();
@@ -685,7 +724,9 @@ export function OpenWorldViewport({
             {nearbyDoor ? (
               <>
                 <Home className="h-4 w-4 text-emerald-400" />
-                Press E — {nearbyDoor.isOpen ? "Close" : "Open"} {nearbyDoor.label}
+                {nearbyDoor.state === "LOCKED"
+                  ? `${nearbyDoor.label} (Locked)`
+                  : `Press E to ${nearbyDoor.isOpen ? "Close" : "Open"} — ${nearbyDoor.label}`}
               </>
             ) : nearbyHouse ? (
               <>

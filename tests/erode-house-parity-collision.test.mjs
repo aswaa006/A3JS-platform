@@ -7,6 +7,7 @@ import { bundleHouseSourceModule } from "../src/lib/world/source-bundler.ts";
 import { computePlotFitTransform } from "../src/lib/world/house-builder.ts";
 import { createSceneFingerprint, compareSceneFingerprints } from "../src/lib/world/scene-fingerprint.ts";
 import { buildHouseCollisionSet, resolveAvatarMovement } from "../src/lib/world/house-collision.ts";
+import { discoverDoorsInScene } from "../src/lib/world/door-system.ts";
 
 const erhouseRoot = "D:\\erhouse";
 const hasErhouseLocal = fs.existsSync(path.join(erhouseRoot, "a3js-world", "entry.ts"));
@@ -134,15 +135,14 @@ test("Open World house collision blocks walls, furniture, closed doors, prevents
   wrapper.rotation.y = plot.rotation_y;
   wrapper.updateMatrixWorld(true);
 
-  const collisionSet = buildHouseCollisionSet("house-1", wrapper, 0.08);
+  const doors = discoverDoorsInScene(wrapper);
+  const collisionSet = buildHouseCollisionSet("house-1", wrapper, 0.08, doors);
   assert.ok(collisionSet.colliders.length > 50, `Expected > 50 colliders, got ${collisionSet.colliders.length}`);
 
   const doorStates = new Map();
-  wrapper.traverse((obj) => {
-    if (/_hinge$/i.test(obj.name)) {
-      doorStates.set(`house-1:${obj.name}`, Math.abs(obj.rotation.y) > 0.2);
-    }
-  });
+  for (const d of doors) {
+    doorStates.set(`house-1:${d.id}`, d.isPassable);
+  }
   const isDoorOpen = (id) => doorStates.get(id) ?? false;
 
   // 1. Direct exterior wall collision (East wall of Living Room in world space)

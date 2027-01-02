@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type { A3JSHouseModule, A3JSHouseRuntimeContext } from "./entry-contract";
+import type { A3JSDoorRegistration, A3JSHouseModule, A3JSHouseRuntimeContext } from "./entry-contract";
+import { discoverDoorsInScene } from "./door-system.ts";
 import type { WorldHouseRecord, WorldPlotRecord } from "./registry";
 
 const ERODE_HOUSE_PROJECT_ID = "2b9a4115-7185-4725-b914-f04f063d213a";
@@ -39,6 +40,7 @@ export interface BuiltWorldHouse {
   colliders: THREE.Box3[];
   disposables: Array<{ dispose: () => void }>;
   updates: Array<(dt: number) => void>;
+  doors: A3JSDoorRegistration[];
   error: string | null;
 }
 
@@ -77,6 +79,7 @@ export async function loadAndBuildWorldHouse(
   ensureSharedThreeGlobal();
   const disposables: Array<{ dispose: () => void }> = [];
   const updates: Array<(dt: number) => void> = [];
+  const doors: A3JSDoorRegistration[] = [];
 
   if (!house.prepared_module_hash && !house.commit_sha) {
     return {
@@ -84,6 +87,7 @@ export async function loadAndBuildWorldHouse(
       colliders: [],
       disposables,
       updates,
+      doors,
       error: `House '${house.title}' has no prepared GitHub source module yet. Re-publish via Push to World.`,
     };
   }
@@ -115,6 +119,9 @@ export async function loadAndBuildWorldHouse(
       },
       registerUpdate: (cb) => {
         if (typeof cb === "function") updates.push(cb);
+      },
+      registerDoor: (door) => {
+        if (door && door.id) doors.push(door);
       },
       addInteraction: () => {},
     };
@@ -151,8 +158,17 @@ export async function loadAndBuildWorldHouse(
     });
     disposables.push({ dispose: () => disposeObject3D(wrapper) });
 
+    const registeredRoots = new Set(doors.map((d) => d.root));
+    const discovered = discoverDoorsInScene(rawGroup, registeredRoots);
+    if (discovered.length > 0) {
+      doors.push(...discovered);
+      updates.push((dt) => {
+        for (const d of discovered) d.update(dt);
+      });
+    }
+
     const colliders: THREE.Box3[] = [];
-    return { group: wrapper, colliders, disposables, updates, error: null };
+    return { group: wrapper, colliders, disposables, updates, doors, error: null };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Failed to load house runtime module.";
     const fallbackGroup = new THREE.Group();
@@ -164,6 +180,6 @@ export async function loadAndBuildWorldHouse(
     post.position.y = 0.78;
     fallbackGroup.add(post);
     disposables.push({ dispose: () => disposeObject3D(fallbackGroup) });
-    return { group: fallbackGroup, colliders: [], disposables, updates, error: msg };
+    return { group: fallbackGroup, colliders: [], disposables, updates, doors, error: msg };
   }
 }
