@@ -89,12 +89,12 @@ export default async function ProjectDetailPage({
       .maybeSingle(),
     supabase
       .from("world_placement_requests")
-      .select("id, plot_id, status, scene_package_version, rejection_reason, world_plots(plot_code, label, zone, status)")
+      .select("*, world_plots(plot_code, label, zone, status)")
       .eq("project_id", id)
       .order("created_at", { ascending: false }),
     supabase
       .from("world_houses")
-      .select("id, plot_id, scene_package_version, status, published_at")
+      .select("*")
       .eq("project_id", id)
       .maybeSingle(),
   ]);
@@ -151,6 +151,15 @@ export default async function ProjectDetailPage({
   const isVercelConnected = vercelConn?.connection_status === "connected";
   const isVercelOAuthConfigured = getVercelOAuthConfig().isOAuthConfigured;
 
+  const safeWorldHouse = worldHouse
+    ? (({ prepared_module_code: _pmc, previous_module_code: _prev, ...rest }) => rest)(
+        worldHouse as ProjectWorldHouseSummary & {
+          prepared_module_code?: unknown;
+          previous_module_code?: unknown;
+        }
+      )
+    : null;
+
   return (
     <DashboardShell userEmail={user.email}>
       <ProjectDetailEditor
@@ -163,7 +172,7 @@ export default async function ProjectDetailPage({
         isVercelOAuthConfigured={isVercelOAuthConfigured}
         initialVercelLink={(vercelLink as ProjectVercelLinkRecord | null) ?? null}
         initialWorldRequests={(worldReqs as unknown as ProjectWorldRequestSummary[]) ?? []}
-        initialWorldHouse={(worldHouse as ProjectWorldHouseSummary | null) ?? null}
+        initialWorldHouse={safeWorldHouse}
         initialBuilds={(buildsData as ProjectBuildRecord[]) ?? []}
         initialDeployments={combinedDeployments}
       />
