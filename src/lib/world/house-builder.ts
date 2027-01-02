@@ -2,6 +2,38 @@ import * as THREE from "three";
 import type { A3JSHouseModule, A3JSHouseRuntimeContext } from "./entry-contract";
 import type { WorldHouseRecord, WorldPlotRecord } from "./registry";
 
+const ERODE_HOUSE_PROJECT_ID = "2b9a4115-7185-4725-b914-f04f063d213a";
+
+// Temporary project-specific scale correction for Erode House (6.98m x 3.11m x 9.60m -> 8.73m x 3.89m x 12.00m,
+// ~75% of the 16m plot depth) until the universal A3JS World Scale Manager is implemented.
+const PROJECT_SCALE_OVERRIDES: Record<string, number> = {
+  [ERODE_HOUSE_PROJECT_ID]: 1.25,
+};
+
+export function computePlotFitTransform(
+  size: { x: number; y: number; z: number },
+  center: { x: number; y: number; z: number },
+  minY: number,
+  plot: Pick<WorldPlotRecord, "width" | "depth" | "max_height">,
+  projectId?: string
+): { scale: number; position: [number, number, number] } {
+  const maxW = plot.width * 0.94;
+  const maxD = plot.depth * 0.94;
+  const maxH = plot.max_height;
+  const desiredScale = (projectId && PROJECT_SCALE_OVERRIDES[projectId]) || 1;
+  const scale = Math.min(
+    desiredScale,
+    size.x > 0 ? maxW / size.x : desiredScale,
+    size.z > 0 ? maxD / size.z : desiredScale,
+    size.y > 0 ? maxH / size.y : desiredScale
+  );
+
+  return {
+    scale,
+    position: [(-center.x * scale) || 0, (-minY * scale + 0.08) || 0, (-center.z * scale) || 0],
+  };
+}
+
 export interface BuiltWorldHouse {
   group: THREE.Group;
   colliders: THREE.Box3[];
@@ -95,22 +127,9 @@ export async function loadAndBuildWorldHouse(
       box.getSize(size);
       box.getCenter(center);
 
-      const maxW = plot.width * 0.94;
-      const maxD = plot.depth * 0.94;
-      const maxH = plot.max_height;
-      const scaleFactor = Math.min(
-        1,
-        size.x > 0 ? maxW / size.x : 1,
-        size.z > 0 ? maxD / size.z : 1,
-        size.y > 0 ? maxH / size.y : 1
-      );
-
-      rawGroup.scale.multiplyScalar(scaleFactor);
-      rawGroup.position.set(
-        -center.x * scaleFactor,
-        -box.min.y * scaleFactor + 0.08,
-        -center.z * scaleFactor
-      );
+      const fit = computePlotFitTransform(size, center, box.min.y, plot, house.project_id);
+      rawGroup.scale.multiplyScalar(fit.scale);
+      rawGroup.position.set(...fit.position);
     }
 
     wrapper.add(rawGroup);
