@@ -45,6 +45,12 @@ export interface WorldHouseRecord {
   standalone_url: string;
   scene_package_version: string;
   scene_package: A3JSScenePackage;
+  repo_full_name?: string | null;
+  commit_sha?: string | null;
+  entry_path?: string | null;
+  prepared_module_hash?: string | null;
+  prepared_module_bytes?: number | null;
+  build_status?: string | null;
   status: "published" | "removed" | "revoked";
   published_at: string;
 }
@@ -143,7 +149,9 @@ export async function loadOpenWorldState(supabase: SupabaseClient | null): Promi
       depth: Number(p.depth),
       max_height: Number(p.max_height),
     })),
-    houses: (houses as WorldHouseRecord[] | null) ?? [],
+    houses: ((houses as Array<WorldHouseRecord & { prepared_module_code?: unknown; previous_module_code?: unknown }> | null) ?? []).map(
+      ({ prepared_module_code: _pmc, previous_module_code: _prev, ...rest }) => rest
+    ),
     migrationReady: true,
   };
 }

@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Compass, ExternalLink, Home, MapPin, Send, Sparkles } from "lucide-react";
 import type { WorldConfigRecord, WorldHouseRecord, WorldPlotRecord } from "@/lib/world/registry";
-import { buildWorldHouseFromPackage } from "@/lib/world/house-builder";
+import { loadAndBuildWorldHouse } from "@/lib/world/house-builder";
 import { buildDefaultHouseScenePackage, type ProceduralPreset } from "@/lib/world/scene-package";
 
 interface UserProjectOption {
@@ -55,6 +55,7 @@ export function OpenWorldViewport({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingScene, setLoadingScene] = useState(true);
+  const [houseErrors, setHouseErrors] = useState<Record<string, string>>({});
 
   const nearbyPlotRef = useRef<WorldPlotRecord | null>(null);
   const nearbyHouseRef = useRef<WorldHouseRecord | null>(null);
@@ -176,6 +177,7 @@ export function OpenWorldViewport({
     };
 
     const houseColliders: THREE.Box3[] = [];
+    const houseDisposables: Array<{ dispose: () => void }> = [];
 
     for (const plot of plots) {
       const pad = new THREE.Mesh(
@@ -195,14 +197,22 @@ export function OpenWorldViewport({
 
       const house = houseByPlotId.get(plot.id);
       if (house) {
-        void buildWorldHouseFromPackage(house.scene_package).then((built) => {
-          if (disposed) return;
+        void loadAndBuildWorldHouse(house, plot).then((built) => {
+          if (disposed) {
+            built.disposables.forEach((d) => d.dispose());
+            return;
+          }
           built.group.position.set(plot.pos_x, plot.pos_y, plot.pos_z);
           built.group.rotation.y = plot.rotation_y;
           scene.add(built.group);
           built.group.updateMatrixWorld(true);
           for (const c of built.colliders) {
             houseColliders.push(c);
+          }
+          houseDisposables.push(...built.disposables);
+          if (built.error) {
+            const errMsg = built.error;
+            setHouseErrors((prev) => ({ ...prev, [house.id]: errMsg }));
           }
         });
       }
@@ -352,6 +362,7 @@ export function OpenWorldViewport({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("resize", onResize);
+      houseDisposables.forEach((d) => d.dispose());
       orbit.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -487,8 +498,13 @@ export function OpenWorldViewport({
           </div>
           <p className="mt-2 text-xs text-slate-400">
             Package v{selectedHouse.scene_package_version} ·{" "}
-            {selectedHouse.scene_package.supportsInterior ? "Walkable Interior" : "Exterior Only"}
+            {selectedHouse.commit_sha ? `Commit ${selectedHouse.commit_sha.slice(0, 7)}` : "No commit pinned"}
           </p>
+          {houseErrors[selectedHouse.id] && (
+            <p className="mt-2 rounded bg-red-500/15 px-2.5 py-1.5 text-[11px] text-red-200">
+              Runtime load issue: {houseErrors[selectedHouse.id]}
+            </p>
+          )}
           {selectedHouse.scene_package.rooms && selectedHouse.scene_package.rooms.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {selectedHouse.scene_package.rooms.map((r) => (

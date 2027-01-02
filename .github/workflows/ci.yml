@@ -59,6 +59,7 @@ jobs:
           npm run test:explore
           npm run test:vercel
           npm run test:world
+          npm run test:world-source
 
       - name: Production build
         run: npm run build

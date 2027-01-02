@@ -16,12 +16,14 @@
     "test:explore": "node --experimental-strip-types --test tests/explore.test.mjs",
     "test:vercel": "node --experimental-strip-types --test tests/vercel-integration.test.mjs",
     "test:world": "node --experimental-strip-types --test tests/open-world.test.mjs",
+    "test:world-source": "node --experimental-strip-types --test tests/open-world-source.test.mjs",
     "test:rls": "node --test tests/rls.test.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.6.1",
     "@supabase/supabase-js": "^2.49.4",
     "@types/three": "^0.188.0",
+    "esbuild": "^0.28.2",
     "lucide-react": "^0.487.0",
     "next": "^15.3.0",
     "react": "^19.1.0",
