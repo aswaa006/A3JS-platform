@@ -5,6 +5,8 @@ import path from "node:path";
 import * as THREE from "three";
 import { validateHouseEntrySource } from "../src/lib/world/entry-contract.ts";
 import { bundleHouseSourceModule } from "../src/lib/world/source-bundler.ts";
+import { collectSceneInventory, compareSceneInventories } from "../src/lib/world/parity-check.ts";
+import { computePlotFitTransform } from "../src/lib/world/house-builder.ts";
 
 test("validateHouseEntrySource requires a3js-world/entry.ts exporting createHouse", () => {
   const missing = validateHouseEntrySource({ "src/main.ts": "console.log(1)" });
@@ -158,18 +160,28 @@ test("Real Erode House 7-room source bundles and executes createHouse(context)",
   }
   const dataUrl = `data:text/javascript;base64,${Buffer.from(bundled.code, "utf8").toString("base64")}`;
   const mod = await import(dataUrl);
+  let updateCount = 0;
+  let disposeCount = 0;
+  let registeredUpdateFn = null;
   const group = await mod.createHouse({
     THREE,
+    renderer: undefined,
     plot: {
-      id: "plot-a1",
-      plotCode: "PLOT-A1",
+      id: "plot-b1",
+      plotCode: "PLOT-B1",
       width: 16,
       depth: 16,
       maxHeight: 14,
-      position: { x: 0, y: 0, z: 0 },
-      rotationY: 0,
+      position: { x: -36, y: 0, z: 18 },
+      rotationY: Math.PI,
     },
-    registerDisposable: () => {},
+    registerDisposable: () => {
+      disposeCount += 1;
+    },
+    registerUpdate: (fn) => {
+      updateCount += 1;
+      registeredUpdateFn = fn;
+    },
     addInteraction: () => {},
   });
 
@@ -181,6 +193,7 @@ test("Real Erode House 7-room source bundles and executes createHouse(context)",
   assert.ok(group.getObjectByName("UTILITY_ROOM_001_ROOT"), "Must contain real Utility Room root");
   assert.ok(group.getObjectByName("BATHROOM_001_ROOT"), "Must contain real Bathroom root");
   assert.ok(group.getObjectByName("TOILET_ROOM_001_ROOT"), "Must contain real Toilet Room root");
+  assert.ok(group.getObjectByName("CHARACTER_001"), "Must preserve resident CHARACTER_001");
   assert.ok(group.getObjectByName("ARCH_OPENING_001"), "Must contain real Living Room arch");
   assert.ok(group.getObjectByName("TV_CRT_001"), "Must contain Living Room CRT TV");
   assert.ok(group.getObjectByName("STOVE_001"), "Must contain Kitchen stove");
@@ -189,4 +202,47 @@ test("Real Erode House 7-room source bundles and executes createHouse(context)",
   assert.ok(group.getObjectByName("GEYSER_001"), "Must contain Bathroom geyser");
   assert.ok(group.getObjectByName("SQUAT_TOILET_001"), "Must contain Toilet Room fixture");
   assert.ok(group.getObjectByName("BED_FRAME_001"), "Must contain Bedroom bed frame");
+  assert.ok(updateCount >= 1 && typeof registeredUpdateFn === "function", "Must register CHARACTER_001 update lifecycle");
+  assert.ok(disposeCount >= 1, "Must register disposable cleanup");
+  registeredUpdateFn(0.016);
+
+  // Automated source-parity check against canonical createCombinedHouseScene()
+  const canonicalBundle = await bundleHouseSourceModule(
+    {
+      ...files,
+      "a3js-world/entry.ts": `
+        import { createCombinedHouseScene } from "../scene/house-assembly";
+        export async function createHouse(ctx) {
+          const combined = createCombinedHouseScene(ctx.renderer);
+          const root = new ctx.THREE.Group();
+          for (const c of [...combined.scene.children]) root.add(c);
+          return root;
+        }
+      `,
+    },
+    "a3js-world/entry.ts"
+  );
+  const canonicalMod = await import(
+    `data:text/javascript;base64,${Buffer.from(canonicalBundle.code, "utf8").toString("base64")}`
+  );
+  const canonicalGroup = await canonicalMod.createHouse({ THREE });
+
+  const originalInv = collectSceneInventory(canonicalGroup);
+  const integratedInv = collectSceneInventory(group);
+  const parity = compareSceneInventories(originalInv, integratedInv);
+  assert.deepEqual(parity.missingInPlatform, [], `Missing objects in platform: ${parity.missingInPlatform.join(", ")}`);
+  assert.equal(parity.integratedCounts.meshCount, parity.originalCounts.meshCount, "Mesh count must match canonical house");
+  assert.equal(parity.integratedCounts.lightCount, parity.originalCounts.lightCount, "Light count must match canonical house");
+  assert.equal(parity.integratedCounts.hasCharacter, true, "CHARACTER_001 must be present");
+
+  // Bounding box, plot centering, ground alignment, and 1.25x scale check
+  group.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(group);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+  const fit = computePlotFitTransform(size, center, box.min.y, { width: 16, depth: 16, max_height: 14 }, "2b9a4115-7185-4725-b914-f04f063d213a");
+  assert.equal(fit.scale, 1.25);
+  assert.ok(size.x * fit.scale <= 16 && size.z * fit.scale <= 16, "Scaled house must fit within 16x16 plot");
 });
