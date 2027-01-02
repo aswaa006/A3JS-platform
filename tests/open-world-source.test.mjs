@@ -83,6 +83,33 @@ test("bundleHouseSourceModule bundles multi-file TS house and blocks disallowed 
   );
 });
 
+test("bundleHouseSourceModule resolves three/examples/jsm and three/addons while sharing THREE", async () => {
+  const bundled = await bundleHouseSourceModule({
+    "a3js-world/entry.ts": `
+      import * as THREE from "three";
+      import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+      import { RoomEnvironment as AddonRoomEnv } from "three/addons/environments/RoomEnvironment.js";
+      import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+      export async function createHouse() {
+        const g = new THREE.Group();
+        const env = new RoomEnvironment();
+        const env2 = new AddonRoomEnv();
+        const box = new THREE.Mesh(new RoundedBoxGeometry(1, 1, 1, 2, 0.1));
+        g.add(env, env2, box);
+        return g;
+      }
+    `,
+  });
+
+  assert.ok(bundled.bytes > 1000);
+  globalThis.__A3JS_THREE__ = THREE;
+  const dataUrl = `data:text/javascript;base64,${Buffer.from(bundled.code, "utf8").toString("base64")}`;
+  const mod = await import(dataUrl);
+  const group = await mod.createHouse({ THREE });
+  assert.ok(group instanceof THREE.Group);
+  assert.equal(group.children.length, 3);
+});
+
 const erhouseRoot = "D:\\erhouse";
 const hasErhouseLocal = fs.existsSync(path.join(erhouseRoot, "a3js-world", "entry.ts"));
 
