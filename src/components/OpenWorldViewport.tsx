@@ -44,6 +44,7 @@ export function OpenWorldViewport({
 
   const [nearbyPlot, setNearbyPlot] = useState<WorldPlotRecord | null>(null);
   const [nearbyHouse, setNearbyHouse] = useState<WorldHouseRecord | null>(null);
+  const [nearbyDoor, setNearbyDoor] = useState<{ id: string; label: string; isOpen: boolean } | null>(null);
   const [selectedPlot, setSelectedPlot] = useState<WorldPlotRecord | null>(null);
   const [selectedHouse, setSelectedHouse] = useState<WorldHouseRecord | null>(null);
 
@@ -59,6 +60,8 @@ export function OpenWorldViewport({
 
   const nearbyPlotRef = useRef<WorldPlotRecord | null>(null);
   const nearbyHouseRef = useRef<WorldHouseRecord | null>(null);
+  const nearbyDoorIdRef = useRef<string | null>(null);
+  const toggleDoorByIdRef = useRef<((id: string) => void) | null>(null);
 
   const houseByPlotId = useMemo(() => {
     const map = new Map<string, WorldHouseRecord>();
@@ -178,6 +181,24 @@ export function OpenWorldViewport({
 
     const houseColliders: THREE.Box3[] = [];
     const houseDisposables: Array<{ dispose: () => void }> = [];
+    interface DoorEntry {
+      id: string;
+      label: string;
+      hinge: THREE.Object3D;
+      isOpen: boolean;
+      closedAngle: number;
+      openAngle: number;
+      targetAngle: number;
+    }
+    const interactiveDoors: DoorEntry[] = [];
+
+    toggleDoorByIdRef.current = (doorId: string) => {
+      const door = interactiveDoors.find((d) => d.id === doorId);
+      if (!door) return;
+      door.isOpen = !door.isOpen;
+      door.targetAngle = door.isOpen ? door.openAngle : door.closedAngle;
+      setNearbyDoor({ id: door.id, label: door.label, isOpen: door.isOpen });
+    };
 
     for (const plot of plots) {
       const pad = new THREE.Mesh(
@@ -210,6 +231,30 @@ export function OpenWorldViewport({
             houseColliders.push(c);
           }
           houseDisposables.push(...built.disposables);
+
+          // Discover all hinged doors inside the loaded house
+          built.group.traverse((obj) => {
+            if (/_hinge$/i.test(obj.name) || obj.userData?.a3jsDoor === true) {
+              const initY = obj.rotation.y;
+              const startsOpen = Math.abs(initY) > 0.2;
+              const closedAngle = 0;
+              const openAngle = startsOpen ? initY : Math.PI * 0.48;
+              const cleanLabel = obj.name
+                .replace(/_hinge$/i, "")
+                .replace(/_\d+$/, "")
+                .replace(/_/g, " ");
+              interactiveDoors.push({
+                id: `${house.id}:${obj.name || interactiveDoors.length}`,
+                label: cleanLabel || "Door",
+                hinge: obj,
+                isOpen: startsOpen,
+                closedAngle,
+                openAngle,
+                targetAngle: initY,
+              });
+            }
+          });
+
           if (built.error) {
             const errMsg = built.error;
             setHouseErrors((prev) => ({ ...prev, [house.id]: errMsg }));
@@ -238,6 +283,44 @@ export function OpenWorldViewport({
 
     const keys = new Set<string>();
     let yaw = 0;
+    let pitch = 0.32;
+    let zoom = 7.5;
+    let isDragging = false;
+    let lastMouseX = 0;
+    let lastMouseY = 0;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (cameraModeRef.current !== "follow") return;
+      isDragging = true;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (cameraModeRef.current !== "follow") return;
+      if (document.pointerLockElement === renderer.domElement) {
+        yaw -= e.movementX * 0.0032;
+        pitch = THREE.MathUtils.clamp(pitch + e.movementY * 0.0025, -0.15, 1.15);
+      } else if (isDragging) {
+        const dx = e.clientX - lastMouseX;
+        const dy = e.clientY - lastMouseY;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        yaw -= dx * 0.005;
+        pitch = THREE.MathUtils.clamp(pitch + dy * 0.004, -0.15, 1.15);
+      }
+    };
+    const onPointerUp = () => {
+      isDragging = false;
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (cameraModeRef.current !== "follow") return;
+      zoom = THREE.MathUtils.clamp(zoom + e.deltaY * 0.005, 3.2, 18);
+    };
+
+    renderer.domElement.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    renderer.domElement.addEventListener("wheel", onWheel, { passive: true });
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (["INPUT", "SELECT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) return;
@@ -246,7 +329,9 @@ export function OpenWorldViewport({
         setCameraMode((prev) => (prev === "follow" ? "orbit" : "follow"));
       }
       if (e.code === "KeyE") {
-        if (nearbyHouseRef.current) {
+        if (nearbyDoorIdRef.current && toggleDoorByIdRef.current) {
+          toggleDoorByIdRef.current(nearbyDoorIdRef.current);
+        } else if (nearbyHouseRef.current) {
           setSelectedHouse(nearbyHouseRef.current);
           setSelectedPlot(null);
         } else if (nearbyPlotRef.current) {
@@ -317,9 +402,38 @@ export function OpenWorldViewport({
         }
 
         player.rotation.y = yaw;
-        const camOffset = new THREE.Vector3(Math.sin(yaw) * 7.5, 4.2, Math.cos(yaw) * 7.5);
-        camera.position.lerp(player.position.clone().add(camOffset), 0.12);
+        const horizDist = Math.cos(pitch) * zoom;
+        const vertDist = Math.sin(pitch) * zoom + 1.5;
+        const camOffset = new THREE.Vector3(Math.sin(yaw) * horizDist, vertDist, Math.cos(yaw) * horizDist);
+        camera.position.lerp(player.position.clone().add(camOffset), 0.16);
         camera.lookAt(player.position.x, player.position.y + 1.4, player.position.z);
+      }
+
+      // Smoothly animate doors & detect nearest door
+      const doorWorldPos = new THREE.Vector3();
+      let closestDoor: DoorEntry | null = null;
+      let bestDoorDist = 2.6;
+      for (const door of interactiveDoors) {
+        door.hinge.rotation.y = THREE.MathUtils.lerp(
+          door.hinge.rotation.y,
+          door.targetAngle,
+          Math.min(1, dt * 8)
+        );
+        door.hinge.getWorldPosition(doorWorldPos);
+        const dDist = Math.hypot(player.position.x - doorWorldPos.x, player.position.z - doorWorldPos.z);
+        if (dDist < bestDoorDist) {
+          bestDoorDist = dDist;
+          closestDoor = door;
+        }
+      }
+
+      if ((closestDoor?.id ?? null) !== nearbyDoorIdRef.current) {
+        nearbyDoorIdRef.current = closestDoor?.id ?? null;
+        setNearbyDoor(
+          closestDoor
+            ? { id: closestDoor.id, label: closestDoor.label, isOpen: closestDoor.isOpen }
+            : null
+        );
       }
 
       // Proximity detection
@@ -362,6 +476,11 @@ export function OpenWorldViewport({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("resize", onResize);
+      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("wheel", onWheel);
+      toggleDoorByIdRef.current = null;
       houseDisposables.forEach((d) => d.dispose());
       orbit.dispose();
       renderer.dispose();
@@ -440,7 +559,7 @@ export function OpenWorldViewport({
           </button>
         </div>
         <p className="mt-1.5 text-[11px] text-slate-400">
-          WASD move · Q/Arrows turn · Shift sprint · E interact · V camera
+          Drag mouse or Q/Arrows rotate · Scroll zoom · WASD move · E door/interact · V camera
         </p>
         <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-300">
           <span>Plots: {plots.length}</span>
@@ -455,17 +574,27 @@ export function OpenWorldViewport({
       </div>
 
       {/* Bottom Proximity Prompt */}
-      {(nearbyPlot || nearbyHouse) && !selectedPlot && !selectedHouse && (
+      {(nearbyDoor || nearbyPlot || nearbyHouse) && !selectedPlot && !selectedHouse && (
         <div className="absolute bottom-6 left-1/2 z-10 -translate-x-1/2">
           <button
             type="button"
             onClick={() => {
-              if (nearbyHouse) setSelectedHouse(nearbyHouse);
-              else if (nearbyPlot) setSelectedPlot(nearbyPlot);
+              if (nearbyDoor && toggleDoorByIdRef.current) {
+                toggleDoorByIdRef.current(nearbyDoor.id);
+              } else if (nearbyHouse) {
+                setSelectedHouse(nearbyHouse);
+              } else if (nearbyPlot) {
+                setSelectedPlot(nearbyPlot);
+              }
             }}
             className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-[#090d16]/95 px-5 py-2.5 text-xs font-semibold text-white shadow-lg hover:bg-slate-900"
           >
-            {nearbyHouse ? (
+            {nearbyDoor ? (
+              <>
+                <Home className="h-4 w-4 text-emerald-400" />
+                Press E — {nearbyDoor.isOpen ? "Close" : "Open"} {nearbyDoor.label}
+              </>
+            ) : nearbyHouse ? (
               <>
                 <Home className="h-4 w-4 text-emerald-400" />
                 Press E — Inspect {nearbyHouse.title} (@{nearbyHouse.developer_username})
