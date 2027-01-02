@@ -6,6 +6,7 @@ import {
   validateScenePackage,
 } from "../src/lib/world/scene-package.ts";
 import { loadOpenWorldState } from "../src/lib/world/registry.ts";
+import { computePlotFitTransform } from "../src/lib/world/house-builder.ts";
 
 test("validateScenePackage accepts valid procedural and GLB house packages", () => {
   const pkg = buildDefaultHouseScenePackage("Erode House", "erode-house-7-rooms", "1.0.0");
@@ -53,4 +54,26 @@ test("loadOpenWorldState returns expandable neighbourhood fallback when DB is un
   assert.equal(state.config.slug, "default-neighbourhood");
   assert.ok(state.plots.length >= 12);
   assert.deepEqual(state.houses, []);
+});
+
+test("computePlotFitTransform applies 1.25x scale only to Erode House and leaves other projects at 1.0x", () => {
+  const erodeFit = computePlotFitTransform(
+    { x: 6.98, y: 3.112, z: 9.6 },
+    { x: -1.63, y: 1.474, z: -1.69 },
+    -0.082,
+    { width: 16, depth: 16, max_height: 14 },
+    "2b9a4115-7185-4725-b914-f04f063d213a"
+  );
+  assert.equal(erodeFit.scale, 1.25);
+  assert.ok(Math.abs(erodeFit.position[1] - (0.082 * 1.25 + 0.08)) < 1e-6);
+
+  const otherFit = computePlotFitTransform(
+    { x: 6.98, y: 3.112, z: 9.6 },
+    { x: 0, y: 1.5, z: 0 },
+    0,
+    { width: 16, depth: 16, max_height: 14 },
+    "other-project-id"
+  );
+  assert.equal(otherFit.scale, 1);
+  assert.deepEqual(otherFit.position, [0, 0.08, 0]);
 });
