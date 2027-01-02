@@ -8,6 +8,8 @@ export interface A3JSHouseInteraction {
 
 export interface A3JSHouseRuntimeContext {
   THREE: typeof THREE;
+  renderer?: THREE.WebGLRenderer;
+  scene?: THREE.Scene;
   plot: {
     id: string;
     plotCode: string;

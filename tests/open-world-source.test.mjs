@@ -176,5 +176,17 @@ test("Real Erode House 7-room source bundles and executes createHouse(context)",
   assert.ok(group instanceof THREE.Group);
   assert.equal(group.name, "ERODE_HOUSE_OPEN_WORLD");
   assert.ok(group.getObjectByName("BEDROOM_001_ROOT"), "Must contain real Bedroom root");
+  assert.ok(group.getObjectByName("KITCHEN_001_ROOT"), "Must contain real Kitchen root");
+  assert.ok(group.getObjectByName("NEXT_ROOM_001_ROOT"), "Must contain real Next Room root");
+  assert.ok(group.getObjectByName("UTILITY_ROOM_001_ROOT"), "Must contain real Utility Room root");
+  assert.ok(group.getObjectByName("BATHROOM_001_ROOT"), "Must contain real Bathroom root");
+  assert.ok(group.getObjectByName("TOILET_ROOM_001_ROOT"), "Must contain real Toilet Room root");
   assert.ok(group.getObjectByName("ARCH_OPENING_001"), "Must contain real Living Room arch");
+  assert.ok(group.getObjectByName("TV_CRT_001"), "Must contain Living Room CRT TV");
+  assert.ok(group.getObjectByName("STOVE_001"), "Must contain Kitchen stove");
+  assert.ok(group.getObjectByName("REFRIGERATOR_001"), "Must contain Next Room refrigerator");
+  assert.ok(group.getObjectByName("WASHING_MACHINE_001"), "Must contain Utility washing machine");
+  assert.ok(group.getObjectByName("GEYSER_001"), "Must contain Bathroom geyser");
+  assert.ok(group.getObjectByName("SQUAT_TOILET_001"), "Must contain Toilet Room fixture");
+  assert.ok(group.getObjectByName("BED_FRAME_001"), "Must contain Bedroom bed frame");
 });

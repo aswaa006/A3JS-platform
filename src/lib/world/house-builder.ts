@@ -70,7 +70,8 @@ function disposeObject3D(root: THREE.Object3D) {
  */
 export async function loadAndBuildWorldHouse(
   house: WorldHouseRecord,
-  plot: WorldPlotRecord
+  plot: WorldPlotRecord,
+  runtime?: { renderer?: THREE.WebGLRenderer; scene?: THREE.Scene }
 ): Promise<BuiltWorldHouse> {
   ensureSharedThreeGlobal();
   const disposables: Array<{ dispose: () => void }> = [];
@@ -95,6 +96,8 @@ export async function loadAndBuildWorldHouse(
 
     const context: A3JSHouseRuntimeContext = {
       THREE,
+      renderer: runtime?.renderer,
+      scene: runtime?.scene,
       plot: {
         id: plot.id,
         plotCode: plot.plot_code,
@@ -133,6 +136,13 @@ export async function loadAndBuildWorldHouse(
     }
 
     wrapper.add(rawGroup);
+    // Keep any house-local DirectionalLight targets anchored to the house instead of world (0,0,0)
+    rawGroup.traverse((obj) => {
+      if (obj instanceof THREE.DirectionalLight && !obj.target.parent) {
+        obj.target.position.set(0, 0, 0);
+        rawGroup.add(obj.target);
+      }
+    });
     disposables.push({ dispose: () => disposeObject3D(wrapper) });
 
     const colliders: THREE.Box3[] = [];

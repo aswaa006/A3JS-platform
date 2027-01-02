@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Compass, ExternalLink, Home, MapPin, Send, Sparkles } from "lucide-react";
 import type { WorldConfigRecord, WorldHouseRecord, WorldPlotRecord } from "@/lib/world/registry";
 import { loadAndBuildWorldHouse } from "@/lib/world/house-builder";
@@ -84,12 +85,18 @@ export function OpenWorldViewport({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 0.88;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x87ceeb);
     scene.fog = new THREE.Fog(0x9bd5ec, 45, 135);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.22;
+    pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(
       55,
@@ -118,6 +125,8 @@ export function OpenWorldViewport({
     sun.shadow.camera.right = 65;
     sun.shadow.camera.top = 65;
     sun.shadow.camera.bottom = -65;
+    sun.shadow.bias = -0.0008;
+    sun.shadow.normalBias = 0.03;
     scene.add(sun);
 
     // Neighbourhood ground & roads
@@ -218,7 +227,7 @@ export function OpenWorldViewport({
 
       const house = houseByPlotId.get(plot.id);
       if (house) {
-        void loadAndBuildWorldHouse(house, plot).then((built) => {
+        void loadAndBuildWorldHouse(house, plot, { renderer, scene }).then((built) => {
           if (disposed) {
             built.disposables.forEach((d) => d.dispose());
             return;
@@ -547,6 +556,7 @@ export function OpenWorldViewport({
       renderer.domElement.removeEventListener("wheel", onWheel);
       toggleDoorByIdRef.current = null;
       houseDisposables.forEach((d) => d.dispose());
+      envTarget.dispose();
       orbit.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
