@@ -9,6 +9,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { Compass, ExternalLink, Home, MapPin, Send, Sparkles } from "lucide-react";
 import type { WorldConfigRecord, WorldHouseRecord, WorldPlotRecord } from "@/lib/world/registry";
 import { loadAndBuildWorldHouse } from "@/lib/world/house-builder";
+import { buildHouseCollisionSet, resolveAvatarMovement, type HouseCollisionSet } from "@/lib/world/house-collision";
 import { buildDefaultHouseScenePackage, type ProceduralPreset } from "@/lib/world/scene-package";
 
 interface UserProjectOption {
@@ -188,7 +189,7 @@ export function OpenWorldViewport({
       unavailable: 0x64748b,
     };
 
-    const houseColliders: THREE.Box3[] = [];
+    const houseCollisionSets: HouseCollisionSet[] = [];
     const houseDisposables: Array<{ dispose: () => void }> = [];
     const houseUpdates: Array<(dt: number) => void> = [];
     interface DoorEntry {
@@ -237,10 +238,9 @@ export function OpenWorldViewport({
           built.group.rotation.y = plot.rotation_y;
           scene.add(built.group);
           built.group.updateMatrixWorld(true);
-          for (const c of built.colliders) {
-            houseColliders.push(c);
-          }
-          houseDisposables.push(...built.disposables);
+          const collisionSet = buildHouseCollisionSet(house.id, built.group, plot.pos_y + 0.08);
+          houseCollisionSets.push(collisionSet);
+          houseDisposables.push(collisionSet, ...built.disposables);
           houseUpdates.push(...built.updates);
 
           // Discover all hinged doors inside the loaded house
@@ -428,20 +428,19 @@ export function OpenWorldViewport({
             -Math.cos(yaw) * forward - Math.sin(yaw) * strafe
           ).normalize();
 
-          const nextPos = player.position.clone().addScaledVector(dir, speed * dt);
+          const resolved = resolveAvatarMovement(
+            player.position,
+            dir.x * speed * dt,
+            dir.z * speed * dt,
+            houseCollisionSets,
+            (doorId) => interactiveDoors.find((d) => d.id === doorId)?.isOpen ?? false,
+            0.26
+          );
           const halfW = config.ground_width / 2 - 2;
           const halfD = config.ground_depth / 2 - 2;
-          nextPos.x = THREE.MathUtils.clamp(nextPos.x, -halfW, halfW);
-          nextPos.z = THREE.MathUtils.clamp(nextPos.z, -halfD, halfD);
-
-          const playerBox = new THREE.Box3().setFromCenterAndSize(
-            new THREE.Vector3(nextPos.x, 1, nextPos.z),
-            new THREE.Vector3(0.65, 1.8, 0.65)
-          );
-          const blocked = houseColliders.some((c) => c.intersectsBox(playerBox));
-          if (!blocked) {
-            player.position.copy(nextPos);
-          }
+          resolved.x = THREE.MathUtils.clamp(resolved.x, -halfW, halfW);
+          resolved.z = THREE.MathUtils.clamp(resolved.z, -halfD, halfD);
+          player.position.copy(resolved);
           walkPhase += dt * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 13 : 8);
           const swing = Math.sin(walkPhase) * 0.45;
           leftLeg.rotation.x = swing;
