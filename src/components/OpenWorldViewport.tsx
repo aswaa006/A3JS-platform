@@ -39,8 +39,8 @@ export function OpenWorldViewport({
 
   const [plots, setPlots] = useState<WorldPlotRecord[]>(initialPlots);
   const houses = initialHouses;
-  const [cameraMode, setCameraMode] = useState<"follow" | "orbit">("follow");
-  const cameraModeRef = useRef<"follow" | "orbit">("follow");
+  const [cameraMode, setCameraMode] = useState<"third-person" | "first-person" | "orbit">("third-person");
+  const cameraModeRef = useRef<"third-person" | "first-person" | "orbit">("third-person");
 
   const [nearbyPlot, setNearbyPlot] = useState<WorldPlotRecord | null>(null);
   const [nearbyHouse, setNearbyHouse] = useState<WorldHouseRecord | null>(null);
@@ -263,58 +263,83 @@ export function OpenWorldViewport({
       }
     }
 
-    // Playable Avatar
+    // Playable Avatar (stylised humanoid for GTA-style 3rd-person back view)
     const player = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.32, 0.85, 6, 12),
-      new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.5 })
-    );
-    body.position.y = 0.85;
-    body.castShadow = true;
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 16, 16),
-      new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.6 })
-    );
-    head.position.y = 1.65;
+    const shirtMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xd99b72, roughness: 0.6 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 });
+
+    const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.78, 0.2), pantsMat);
+    leftLeg.position.set(-0.12, 0.39, 0);
+    leftLeg.castShadow = true;
+    const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.78, 0.2), pantsMat);
+    rightLeg.position.set(0.12, 0.39, 0);
+    rightLeg.castShadow = true;
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.24), shirtMat);
+    torso.position.set(0, 1.09, 0);
+    torso.castShadow = true;
+
+    const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.54, 0.16), shirtMat);
+    leftArm.position.set(-0.32, 1.08, 0);
+    leftArm.castShadow = true;
+    const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.54, 0.16), shirtMat);
+    rightArm.position.set(0.32, 1.08, 0);
+    rightArm.castShadow = true;
+
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 1.58, 0);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 16), skinMat);
     head.castShadow = true;
-    player.add(body, head);
+    const hair = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      hairMat
+    );
+    hair.position.y = 0.02;
+    headGroup.add(head, hair);
+
+    player.add(leftLeg, rightLeg, torso, leftArm, rightArm, headGroup);
     player.position.set(config.spawn_x, 0, config.spawn_z);
     scene.add(player);
 
     const keys = new Set<string>();
     let yaw = 0;
-    let pitch = 0.32;
-    let zoom = 7.5;
+    let pitch = 0.20;
+    let zoom = 3.1;
     let isDragging = false;
     let lastMouseX = 0;
     let lastMouseY = 0;
+    let walkPhase = 0;
 
     const onPointerDown = (e: PointerEvent) => {
-      if (cameraModeRef.current !== "follow") return;
+      if (cameraModeRef.current === "orbit") return;
       isDragging = true;
       lastMouseX = e.clientX;
       lastMouseY = e.clientY;
     };
     const onPointerMove = (e: PointerEvent) => {
-      if (cameraModeRef.current !== "follow") return;
+      if (cameraModeRef.current === "orbit") return;
+      const maxPitch = cameraModeRef.current === "first-person" ? 1.15 : 0.95;
+      const minPitch = cameraModeRef.current === "first-person" ? -1.15 : -0.15;
       if (document.pointerLockElement === renderer.domElement) {
         yaw -= e.movementX * 0.0032;
-        pitch = THREE.MathUtils.clamp(pitch + e.movementY * 0.0025, -0.15, 1.15);
+        pitch = THREE.MathUtils.clamp(pitch + e.movementY * 0.0025, minPitch, maxPitch);
       } else if (isDragging) {
         const dx = e.clientX - lastMouseX;
         const dy = e.clientY - lastMouseY;
         lastMouseX = e.clientX;
         lastMouseY = e.clientY;
         yaw -= dx * 0.005;
-        pitch = THREE.MathUtils.clamp(pitch + dy * 0.004, -0.15, 1.15);
+        pitch = THREE.MathUtils.clamp(pitch + dy * 0.004, minPitch, maxPitch);
       }
     };
     const onPointerUp = () => {
       isDragging = false;
     };
     const onWheel = (e: WheelEvent) => {
-      if (cameraModeRef.current !== "follow") return;
-      zoom = THREE.MathUtils.clamp(zoom + e.deltaY * 0.005, 3.2, 18);
+      if (cameraModeRef.current !== "third-person") return;
+      zoom = THREE.MathUtils.clamp(zoom + e.deltaY * 0.004, 1.8, 12);
     };
 
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
@@ -326,7 +351,13 @@ export function OpenWorldViewport({
       if (["INPUT", "SELECT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) return;
       keys.add(e.code);
       if (e.code === "KeyV") {
-        setCameraMode((prev) => (prev === "follow" ? "orbit" : "follow"));
+        setCameraMode((prev) =>
+          prev === "third-person"
+            ? "first-person"
+            : prev === "first-person"
+              ? "orbit"
+              : "third-person"
+        );
       }
       if (e.code === "KeyE") {
         if (nearbyDoorIdRef.current && toggleDoorByIdRef.current) {
@@ -377,8 +408,9 @@ export function OpenWorldViewport({
         if (keys.has("KeyA")) strafe -= 1;
         if (keys.has("KeyD")) strafe += 1;
 
-        const speed = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 12 : 7;
-        if (forward !== 0 || strafe !== 0) {
+        const speed = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 9.5 : 5.2;
+        const isMoving = forward !== 0 || strafe !== 0;
+        if (isMoving) {
           const dir = new THREE.Vector3(
             -Math.sin(yaw) * forward + Math.cos(yaw) * strafe,
             0,
@@ -393,20 +425,53 @@ export function OpenWorldViewport({
 
           const playerBox = new THREE.Box3().setFromCenterAndSize(
             new THREE.Vector3(nextPos.x, 1, nextPos.z),
-            new THREE.Vector3(0.7, 1.8, 0.7)
+            new THREE.Vector3(0.65, 1.8, 0.65)
           );
           const blocked = houseColliders.some((c) => c.intersectsBox(playerBox));
           if (!blocked) {
             player.position.copy(nextPos);
           }
+          walkPhase += dt * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 13 : 8);
+          const swing = Math.sin(walkPhase) * 0.45;
+          leftLeg.rotation.x = swing;
+          rightLeg.rotation.x = -swing;
+          leftArm.rotation.x = -swing * 0.7;
+          rightArm.rotation.x = swing * 0.7;
+        } else {
+          leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, 0, dt * 10);
+          rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0, dt * 10);
+          leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0, dt * 10);
+          rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0, dt * 10);
         }
 
         player.rotation.y = yaw;
-        const horizDist = Math.cos(pitch) * zoom;
-        const vertDist = Math.sin(pitch) * zoom + 1.5;
-        const camOffset = new THREE.Vector3(Math.sin(yaw) * horizDist, vertDist, Math.cos(yaw) * horizDist);
-        camera.position.lerp(player.position.clone().add(camOffset), 0.16);
-        camera.lookAt(player.position.x, player.position.y + 1.4, player.position.z);
+
+        if (cameraModeRef.current === "first-person") {
+          headGroup.visible = false;
+          const eyePos = new THREE.Vector3(
+            player.position.x,
+            player.position.y + 1.62,
+            player.position.z
+          );
+          camera.position.copy(eyePos);
+          const lookDir = new THREE.Vector3(
+            -Math.sin(yaw) * Math.cos(pitch),
+            -Math.sin(pitch),
+            -Math.cos(yaw) * Math.cos(pitch)
+          );
+          camera.lookAt(eyePos.clone().add(lookDir));
+        } else {
+          headGroup.visible = true;
+          const horizDist = Math.cos(pitch) * zoom;
+          const vertDist = Math.sin(pitch) * zoom + 1.55;
+          const camOffset = new THREE.Vector3(
+            Math.sin(yaw) * horizDist,
+            vertDist,
+            Math.cos(yaw) * horizDist
+          );
+          camera.position.lerp(player.position.clone().add(camOffset), 0.22);
+          camera.lookAt(player.position.x, player.position.y + 1.48, player.position.z);
+        }
       }
 
       // Smoothly animate doors & detect nearest door
@@ -552,10 +617,22 @@ export function OpenWorldViewport({
           </h1>
           <button
             type="button"
-            onClick={() => setCameraMode((m) => (m === "follow" ? "orbit" : "follow"))}
+            onClick={() =>
+              setCameraMode((m) =>
+                m === "third-person"
+                  ? "first-person"
+                  : m === "first-person"
+                    ? "orbit"
+                    : "third-person"
+              )
+            }
             className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
           >
-            {cameraMode === "follow" ? "3rd Person (V)" : "Free Orbit (V)"}
+            {cameraMode === "third-person"
+              ? "3rd Person (V)"
+              : cameraMode === "first-person"
+                ? "1st Person (V)"
+                : "Free Orbit (V)"}
           </button>
         </div>
         <p className="mt-1.5 text-[11px] text-slate-400">
