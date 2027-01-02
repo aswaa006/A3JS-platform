@@ -1,8 +1,19 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import * as esbuild from "esbuild";
 import * as THREE from "three";
+
+const require = createRequire(import.meta.url);
+
+function getThreePackageRoot(): string {
+  try {
+    return path.dirname(require.resolve("three/package.json"));
+  } catch {
+    return path.resolve(process.cwd(), "node_modules", "three");
+  }
+}
 import type { SourceFileMap } from "../github/source-client.ts";
 import { validateHouseEntrySource } from "./entry-contract.ts";
 
@@ -104,16 +115,22 @@ export async function bundleHouseSourceModule(
         namespace: "a3js-three-shim",
       }));
 
-      build.onResolve({ filter: /^three\/examples\/jsm\/.+$/ }, (args) => {
+      build.onResolve({ filter: /^three\/(examples\/jsm|addons)\/.+$/ }, (args) => {
         if (args.path.includes("..")) {
           return { errors: [{ text: `Unsafe Three.js addon path '${args.path}'.` }] };
         }
-        const jsmRoot = path.resolve(process.cwd(), "node_modules", "three", "examples", "jsm");
-        const resolved = path.resolve(process.cwd(), "node_modules", args.path);
-        if (!resolved.startsWith(jsmRoot + path.sep) || !fs.existsSync(resolved)) {
+        const threeRoot = getThreePackageRoot();
+        const jsmRoot = path.join(threeRoot, "examples", "jsm");
+        const relSubpath = args.path.startsWith("three/addons/")
+          ? args.path.slice("three/addons/".length)
+          : args.path.slice("three/examples/jsm/".length);
+        const resolved = path.resolve(jsmRoot, relSubpath);
+        const withJs = resolved.endsWith(".js") ? resolved : `${resolved}.js`;
+        const finalPath = fs.existsSync(resolved) ? resolved : withJs;
+        if (!finalPath.startsWith(jsmRoot + path.sep) || !fs.existsSync(finalPath)) {
           return { errors: [{ text: `Three.js addon not found: '${args.path}'.` }] };
         }
-        return { path: resolved };
+        return { path: finalPath };
       });
 
       build.onLoad({ filter: /.*/, namespace: "a3js-three-shim" }, () => ({
