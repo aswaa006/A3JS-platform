@@ -38,6 +38,7 @@ export interface BuiltWorldHouse {
   group: THREE.Group;
   colliders: THREE.Box3[];
   disposables: Array<{ dispose: () => void }>;
+  updates: Array<(dt: number) => void>;
   error: string | null;
 }
 
@@ -75,12 +76,14 @@ export async function loadAndBuildWorldHouse(
 ): Promise<BuiltWorldHouse> {
   ensureSharedThreeGlobal();
   const disposables: Array<{ dispose: () => void }> = [];
+  const updates: Array<(dt: number) => void> = [];
 
   if (!house.prepared_module_hash && !house.commit_sha) {
     return {
       group: new THREE.Group(),
       colliders: [],
       disposables,
+      updates,
       error: `House '${house.title}' has no prepared GitHub source module yet. Re-publish via Push to World.`,
     };
   }
@@ -109,6 +112,9 @@ export async function loadAndBuildWorldHouse(
       },
       registerDisposable: (res) => {
         if (res && typeof res.dispose === "function") disposables.push(res);
+      },
+      registerUpdate: (cb) => {
+        if (typeof cb === "function") updates.push(cb);
       },
       addInteraction: () => {},
     };
@@ -146,7 +152,7 @@ export async function loadAndBuildWorldHouse(
     disposables.push({ dispose: () => disposeObject3D(wrapper) });
 
     const colliders: THREE.Box3[] = [];
-    return { group: wrapper, colliders, disposables, error: null };
+    return { group: wrapper, colliders, disposables, updates, error: null };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Failed to load house runtime module.";
     const fallbackGroup = new THREE.Group();
@@ -158,6 +164,6 @@ export async function loadAndBuildWorldHouse(
     post.position.y = 0.78;
     fallbackGroup.add(post);
     disposables.push({ dispose: () => disposeObject3D(fallbackGroup) });
-    return { group: fallbackGroup, colliders: [], disposables, error: msg };
+    return { group: fallbackGroup, colliders: [], disposables, updates, error: msg };
   }
 }

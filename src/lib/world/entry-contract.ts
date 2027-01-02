@@ -20,6 +20,7 @@ export interface A3JSHouseRuntimeContext {
     rotationY: number;
   };
   registerDisposable: (resource: { dispose: () => void }) => void;
+  registerUpdate?: (cb: (dt: number) => void) => void;
   addInteraction: (interaction: A3JSHouseInteraction) => void;
 }
 

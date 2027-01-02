@@ -190,6 +190,7 @@ export function OpenWorldViewport({
 
     const houseColliders: THREE.Box3[] = [];
     const houseDisposables: Array<{ dispose: () => void }> = [];
+    const houseUpdates: Array<(dt: number) => void> = [];
     interface DoorEntry {
       id: string;
       label: string;
@@ -240,6 +241,7 @@ export function OpenWorldViewport({
             houseColliders.push(c);
           }
           houseDisposables.push(...built.disposables);
+          houseUpdates.push(...built.updates);
 
           // Discover all hinged doors inside the loaded house
           built.group.traverse((obj) => {
@@ -481,6 +483,11 @@ export function OpenWorldViewport({
           camera.position.lerp(player.position.clone().add(camOffset), 0.22);
           camera.lookAt(player.position.x, player.position.y + 1.48, player.position.z);
         }
+      }
+
+      // Run house-specific lifecycle updates (e.g. resident character idle animation)
+      for (const updateFn of houseUpdates) {
+        updateFn(dt);
       }
 
       // Smoothly animate doors & detect nearest door
